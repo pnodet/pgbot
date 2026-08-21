@@ -90,8 +90,8 @@ the warning never returns. Scope it explicitly and let the expiry force a re-rev
 
 ## What pgbot cannot see
 
-- **Provider detection gates the whole finding.** It fires only for the hardcoded
-  managed list (`rds`, `aurora`, `cloudsql`, `azure`, `supabase`, `neon`). A
+- **Provider detection gates the whole finding.** It fires when the provider
+  profile has `assume_ssd: true` (every managed profile pgbot ships). A
   **self-hosted** SSD/NVMe box gets *no* finding even though the same fix applies —
   pgbot can't confirm your disk is SSD, so it stays conservative rather than guess.
   Conversely, on the rare managed instance with magnetic storage, the advice would
@@ -101,6 +101,12 @@ the warning never returns. Scope it explicitly and let the expiry force a re-rev
   confirms.
 - It doesn't weigh the interplay with `effective_cache_size` and
   `effective_io_concurrency`, which also shape whether an index scan wins.
+
+## On Neon
+
+The finding still fires (storage is SSD) but the remediation is
+`ALTER DATABASE … SET random_page_cost = 1.1`, not a conf-file edit or
+`ALTER SYSTEM`.
 
 ## Related
 

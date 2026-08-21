@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pgrundev/pgbot/internal/model"
@@ -33,6 +34,38 @@ func TestSyncRepDegraded(t *testing.T) {
 	local := &model.Context{Settings: &model.Settings{Params: map[string]string{"synchronous_standby_names": "ANY 2 (s1,s2)", "synchronous_commit": "local"}}}
 	if has(Compute(local), "sync_rep_degraded") != nil {
 		t.Error("synchronous_commit=local must not fire (sync rep not enforced)")
+	}
+}
+
+func TestSyncRepDegraded_proposerSlot(t *testing.T) {
+	base := func(active bool) *model.Context {
+		return &model.Context{
+			Server: model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0},
+			Settings: &model.Settings{Params: map[string]string{
+				"synchronous_standby_names": "walproposer", "synchronous_commit": "on",
+			}},
+			Replication: &model.Replication{Slots: []model.ReplicationSlot{
+				{Name: "wal_proposer_slot", Active: active, WALStatus: "reserved"},
+			}},
+		}
+	}
+	if has(Compute(base(true)), "sync_rep_degraded") != nil {
+		t.Error("active walproposer slot must satisfy sync_rep on Neon")
+	}
+	f := has(Compute(base(false)), "sync_rep_degraded")
+	if f == nil || f.Severity != model.SeverityCritical {
+		t.Fatalf("inactive walproposer slot must fire, got %+v", f)
+	}
+	if !strings.Contains(f.Detail, "walproposer slot inactive") {
+		t.Errorf("Neon detail missing: %s", f.Detail)
+	}
+	// Generic ANY 1 with zero sync standbys still fires; one present does not.
+	none := &model.Context{
+		Settings:    &model.Settings{Params: map[string]string{"synchronous_standby_names": "ANY 1 (s1,s2)", "synchronous_commit": "on"}},
+		Replication: &model.Replication{},
+	}
+	if has(Compute(none), "sync_rep_degraded") == nil {
+		t.Error("generic cluster with zero sync standbys must fire")
 	}
 }
 

@@ -39,6 +39,8 @@ Lost durability, corruption, wraparound, replication — things that end in an o
 - **[txid_wraparound](txid_wraparound.md)** · Warn — transaction-id age climbing toward the 2.1-billion read-only wall
 - **[work_mem_overcommit](work_mem_overcommit.md)** · Warn — work_mem × max_connections exceeds effective_cache_size — OOM risk
 - **[checksums_disabled](checksums_disabled.md)** · Info — data checksums are off, so this class of corruption is silent
+- **[deprecated_extension](deprecated_extension.md)** · Info — an installed extension is listed in neon.deprecated_extensions
+- **[settings_not_durable](settings_not_durable.md)** · Info — tuning GUCs are session-scoped and will not survive a compute swap
 - **[statement_timeout_unset](statement_timeout_unset.md)** · Info — no cluster-wide statement_timeout — a runaway query can run forever
 
 ## Storage
@@ -46,6 +48,7 @@ Lost durability, corruption, wraparound, replication — things that end in an o
 Disk wasted by bloat, dead tuples, and indexes that earn nothing.
 
 - **[autovacuum_starved](autovacuum_starved.md)** · Warn — dead tuples past the trigger while autovacuum falls behind
+- **[cluster_size_high](cluster_size_high.md)** · Warn — project size is approaching neon.max_cluster_size
 - **[table_bloat](table_bloat.md)** · Warn — dead tuples make a table far larger on disk than its live rows
 - **[unused_indexes](unused_indexes.md)** · Warn — indexes with zero scans — storage and write cost, no reads served
 - **[vacuum_horizon_blocked](vacuum_horizon_blocked.md)** · Warn — something pins the xmin horizon so vacuum can't reclaim
@@ -56,6 +59,7 @@ Disk wasted by bloat, dead tuples, and indexes that earn nothing.
 Individual queries made slow by missing indexes or stale plans.
 
 - **[fk_unindexed](fk_unindexed.md)** · Warn — a foreign key with no index — slow joins and cascade checks
+- **[lfc_hit_low](lfc_hit_low.md)** · Warn — Neon's Local File Cache hit ratio is low — getpage traffic to the pageserver
 - **[never_analyzed](never_analyzed.md)** · Warn — a table with no statistics at all — the planner guesses
 - **[partition_seq_scan_heavy](partition_seq_scan_heavy.md)** · Warn — a partitioned table read end-to-end across its partitions
 - **[query_slowdown](query_slowdown.md)** · Warn — a query's mean time regressed sharply versus the baseline
@@ -78,6 +82,7 @@ Whole-database capacity lost to waits, cache misses, and write amplification.
 - **[wait_lwlock_pressure](wait_lwlock_pressure.md)** · Warn — time spent on lightweight-lock contention (ASH)
 - **[work_mem_low](work_mem_low.md)** · Warn — queries spill sorts/hashes to temp files — work_mem too small
 - **[autovacuum_long_running](autovacuum_long_running.md)** · Info — an autovacuum worker has been running over an hour
+- **[compute_replaced](compute_replaced.md)** · Info — neon.compute_id changed across recent snapshots — frequent suspend/replace
 - **[io_timing_off](io_timing_off.md)** · Info — track_io_timing off, so per-query IO time is unavailable
 
 ## Cost & visibility

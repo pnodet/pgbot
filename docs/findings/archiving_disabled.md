@@ -108,6 +108,12 @@ does), an ignore here is mostly about keeping the report clean for a deliberate 
 - It cannot tell whether an **external** tool (pgBackRest, WAL-G, a filesystem
   snapshot schedule) is protecting this database by some path Postgres doesn't expose.
 
+## On Neon
+
+Reframed to info. PITR is the project's restore window / branch history, outside
+`archive_command`. Confirm retention in the Neon console; do not enable
+`archive_mode` on the compute.
+
 ## Related
 
 - [archiving_failing](archiving_failing.md) — the escalated case: archiving *is*

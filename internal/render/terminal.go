@@ -95,6 +95,15 @@ func Terminal(w io.Writer, c *model.Context, opts Options) error {
 		fmt.Fprintln(&b)
 	}
 
+	if c.ColdStart && c.Profile != "schema" {
+		fmt.Fprintln(&b, st.warn("COLD START — this snapshot largely measures pgbot waking the database."))
+		if c.ColdStartReason != "" {
+			fmt.Fprintln(&b, st.dim(c.ColdStartReason))
+		}
+		fmt.Fprintln(&b, st.dim("Sampled metrics suppressed — run with --warm or during application traffic for a meaningful sample."))
+		fmt.Fprintln(&b)
+	}
+
 	if !c.Server.HasPgMonitor {
 		fmt.Fprintln(&b, st.warn("! role lacks pg_monitor — some stats are partial. Fix: GRANT pg_monitor TO <role>;"))
 		fmt.Fprintln(&b)
@@ -135,6 +144,7 @@ func Terminal(w io.Writer, c *model.Context, opts Options) error {
 		// every section.
 		renderBoard(&b, st, buildBoard(c))
 		renderFindings(&b, st, c.Findings, width)
+		renderExpected(&b, st, c, width)
 		renderHealth(&b, st, c, opts)
 		renderActivity(&b, st, c)
 		renderWaits(&b, st, c)
@@ -344,8 +354,16 @@ func renderActivity(b *strings.Builder, st styler, c *model.Context) {
 // indicative, never dressed up as a confident percentage breakdown.
 func renderWaits(b *strings.Builder, st styler, c *model.Context) {
 	w := c.WaitProfile
-	if w == nil || !w.Available {
-		return // disabled (--ash-hz 0) or sampler failed: say nothing here
+	if w == nil {
+		return
+	}
+	if !w.Available {
+		// --ash-hz 0 is an operator choice, not a failure worth a section.
+		if w.Reason == "" || w.Reason == model.WaitSamplerDisabledReason {
+			return
+		}
+		fmt.Fprintf(b, "%s  %s\n\n", st.head("WHERE TIME WENT"), st.dim(w.Reason))
+		return
 	}
 	if w.Samples == 0 {
 		fmt.Fprintf(b, "%s  %s\n\n", st.head("WHERE TIME WENT"),

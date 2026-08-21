@@ -1,0 +1,15 @@
+name: azure
+assume_ssd: true
+settings_layer:
+  conf_file: false
+  alter_system: false
+  alter_db_role: true
+  restart: true
+overrides:
+  archiving_disabled:
+    verdict: reframe
+    severity: info
+    explanation: >-
+      archive_mode is off because PITR is provided by Azure Flexible Server backups,
+      outside archive_command.
+    console_hint: Verify backup retention in the Azure portal.

@@ -77,9 +77,18 @@ expires = "2027-01-01"
 - It reads the current setting value, not **why** it was set or whether this instance
   is genuinely disposable — only you know if the data is expendable.
 - It cannot see the storage stack's own guarantees. `fsync = off` is unsafe on all
-  ordinary storage regardless; no cloud volume or SAN makes it safe.
+  local disks; a hosted provider's own WAL replication is a different durability
+  path (see On Neon below). `fsync = off` is unsafe on ordinary storage regardless;
+  no cloud volume or SAN makes it safe.
 - A managed provider may not expose or permit changing `fsync` at all, in which case
   the value you see is the provider's and outside your control.
+
+## On Neon
+
+Expected. Durability is not compute-local: commits wait for a safekeeper quorum
+(`synchronous_standby_names=walproposer`). pgbot moves this finding to
+`provider_expected` instead of scoring it as critical. Do not `ALTER SYSTEM SET
+fsync = on` — it is blocked, and it is not the durability path.
 
 ## Related
 

@@ -1,0 +1,15 @@
+name: cloudsql
+assume_ssd: true
+settings_layer:
+  conf_file: false
+  alter_system: false
+  alter_db_role: true
+  restart: true
+overrides:
+  archiving_disabled:
+    verdict: reframe
+    severity: info
+    explanation: >-
+      archive_mode is off because PITR is provided by Cloud SQL automated backups,
+      outside archive_command.
+    console_hint: Verify automated backups and point-in-time recovery in the Cloud SQL console.

@@ -11,6 +11,7 @@ import (
 	"github.com/pgrundev/pgbot/internal/diff"
 	"github.com/pgrundev/pgbot/internal/events"
 	"github.com/pgrundev/pgbot/internal/model"
+	"github.com/pgrundev/pgbot/internal/providers"
 	"github.com/pgrundev/pgbot/internal/render"
 	"github.com/pgrundev/pgbot/internal/store"
 	"github.com/spf13/cobra"
@@ -27,25 +28,27 @@ const (
 )
 
 type inspectFlags struct {
-	json         bool
-	interval     time.Duration
-	noColor      bool
-	noStore      bool
-	storePath    string
-	rawQueries   bool
-	strictPooler bool
-	ashHz        int
-	window       time.Duration
-	full         bool
-	timeout      time.Duration
-	config       string   // explicit .pgbot.toml path ("" = discover)
-	ignore       []string // one-off --ignore finding[:object] rules (B2-4)
-	failOn       string   // exit non-zero on findings at/above this severity (B5-1)
-	format       string   // text|json|sarif|junit (B5-2)
-	allDatabases bool     // inspect every database in the cluster (B3)
-	parallel     int      // max concurrent database inspections (B3); default 1 = serial
-	profile      string   // full (default) | schema: emit only schema-scoped findings (D3-1)
-	failOnNew    string   // path to a base report; act only on findings new vs it (D3-2)
+	json            bool
+	interval        time.Duration
+	noColor         bool
+	noStore         bool
+	storePath       string
+	rawQueries      bool
+	strictPooler    bool
+	ashHz           int
+	window          time.Duration
+	full            bool
+	timeout         time.Duration
+	warm            time.Duration // --warm: hold connection before sampling
+	config          string        // explicit .pgbot.toml path ("" = discover)
+	ignore          []string      // one-off --ignore finding[:object] rules (B2-4)
+	failOn          string        // exit non-zero on findings at/above this severity (B5-1)
+	format          string        // text|json|sarif|junit (B5-2)
+	allDatabases    bool          // inspect every database in the cluster (B3)
+	parallel        int           // max concurrent database inspections (B3); default 1 = serial
+	profile         string        // full (default) | schema: emit only schema-scoped findings (D3-1)
+	failOnNew       string        // path to a base report; act only on findings new vs it (D3-2)
+	providerProfile string        // --provider-profile path.yaml (test override)
 }
 
 // schemaProfile reports whether this run is a schema-only check (--profile=schema).
@@ -77,12 +80,15 @@ func newInspectCmd() *cobra.Command {
 	fl.DurationVar(&f.window, "window", 5*time.Second, "active-session sampling window (how long to profile where time goes)")
 	fl.BoolVar(&f.full, "full", false, "print the full section tables; default is the sentences-first summary")
 	fl.DurationVar(&f.timeout, "timeout", 30*time.Second, "total wall-clock budget for the whole run (raise it for slow or remote databases)")
+	fl.DurationVar(&f.warm, "warm", 0, "hold the connection this long before sampling so the window excludes startup (default 45s if passed with no value); keeps a scale-to-zero compute billed-awake")
+	fl.Lookup("warm").NoOptDefVal = "45s"
 	fl.StringVar(&f.config, "config", "", "path to .pgbot.toml (default: discover from cwd upward, then $XDG_CONFIG_HOME)")
 	fl.StringArrayVar(&f.ignore, "ignore", nil, "suppress a finding for this run: finding[:object] (repeatable)")
 	fl.StringVar(&f.failOn, "fail-on", "warn", "exit non-zero on findings at/above this severity: critical|warn|info|none")
 	fl.StringVar(&f.format, "format", "text", "output format: text|json|sarif|junit|prometheus")
 	fl.StringVar(&f.profile, "profile", "full", "which findings to run: full (a live database) | schema (catalog-only, safe on an empty CI database)")
 	fl.StringVar(&f.failOnNew, "fail-on-new", "", "path to a base report (JSON); mark findings already in it preexisting and act only on new ones")
+	fl.StringVar(&f.providerProfile, "provider-profile", "", "override the embedded provider profile with a YAML file (testing)")
 	fl.BoolVar(&f.allDatabases, "all-databases", false, "inspect every database in the cluster (cluster-wide findings reported once)")
 	fl.IntVar(&f.parallel, "parallel", 1, "max databases inspected concurrently under --all-databases (default 1 = serial)")
 	return cmd
@@ -101,6 +107,14 @@ func runInspect(cmd *cobra.Command, args []string, f inspectFlags) error {
 	if f.profile != "full" && f.profile != "schema" {
 		return usageErrf("--profile must be full|schema, got %q", f.profile)
 	}
+	if f.providerProfile != "" {
+		if err := providers.LoadFile(f.providerProfile); err != nil {
+			return err
+		}
+	}
+	if f.warm > 0 && f.timeout < f.warm+30*time.Second {
+		f.timeout = f.warm + 30*time.Second
+	}
 	connString := firstNonEmpty(argAt(args, 0), os.Getenv("DATABASE_URL"), os.Getenv("PGBOT_DATABASE_URL"))
 	if connString == "" {
 		return fmt.Errorf("no connection string (pass one or set $DATABASE_URL)")
@@ -117,6 +131,15 @@ func runInspect(cmd *cobra.Command, args []string, f inspectFlags) error {
 		return fmt.Errorf("connect: %s", conn.RedactConnString(err.Error()))
 	}
 	defer target.Close()
+
+	if f.warm > 0 {
+		fmt.Fprintf(os.Stderr, "pgbot: holding connection for %s (--warm); the compute stays billed-awake\n", f.warm)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(f.warm):
+		}
+	}
 
 	// Transaction poolers: pgbot's rates stay correct behind one (each counter is
 	// read in its own transaction; pg_stat_* are cluster-wide), so we proceed by
@@ -210,6 +233,28 @@ func withStore(path string, c *model.Context) (map[string][]float64, string) {
 	}
 
 	now := c.CollectedAt
+	recent, _ := st.Recent(c.Fingerprint, 8)
+	if c.Neon != nil {
+		for _, s := range recent {
+			if s.Context != nil && s.Context.Neon != nil && s.Context.Neon.ComputeID != "" {
+				c.Neon.PriorComputeIDs = append(c.Neon.PriorComputeIDs, s.Context.Neon.ComputeID)
+			}
+		}
+	}
+	if c.ColdStart {
+		n := 1
+		for _, s := range recent {
+			if s.Context != nil && s.Context.ColdStart {
+				n++
+			} else {
+				break
+			}
+		}
+		if n >= 3 {
+			fmt.Fprintln(os.Stderr, "pgbot: last snapshots were cold starts — align the schedule with application traffic, or pass --warm")
+		}
+	}
+
 	// The immediately-previous run drives events + reset detection.
 	last, _ := st.Previous(c.Fingerprint, now, 0)
 	if last != nil {

@@ -83,6 +83,11 @@ expires = "2027-01-01"
 - It cannot see the provider's internal integrity tooling or whether a replica holds a
   verified copy.
 
+## On Neon
+
+Expected. Compute-local checksums are not the integrity path; the storage layer
+checksums the durable copy. `pg_checksums` offline is impossible here.
+
 ## Related
 
 - [checksum_failures](checksum_failures.md) — the corruption signal you forfeit by

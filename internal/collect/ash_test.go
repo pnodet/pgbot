@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -93,13 +94,24 @@ func TestBuildWaitProfile_empty(t *testing.T) {
 // T12 #7: a sampler whose every poll errored yields an UNAVAILABLE profile
 // (not a misleading empty one), while the run itself completes normally.
 func TestProfileFrom_failureVsIdle(t *testing.T) {
-	// Broken sampler: all polls failed.
+	// Broken sampler: all polls failed, no captured error (legacy path).
 	broken := profileFrom(ashResult{attempts: 50, failures: 50}, nil)
 	if broken.Available {
 		t.Error("all-failed sampler must be marked unavailable")
 	}
 	if broken.Reason == "" {
 		t.Error("unavailable profile should explain why")
+	}
+	// Same, but with the first poll error retained so the operator can see SQLSTATE.
+	broken = profileFrom(ashResult{
+		attempts: 50, failures: 50,
+		firstErr: errors.New("ERROR: integer out of range (SQLSTATE 22003)"),
+	}, nil)
+	if !strings.Contains(broken.Reason, "integer out of range") {
+		t.Errorf("captured poll error missing from Reason: %q", broken.Reason)
+	}
+	if !strings.Contains(broken.Reason, "22003") {
+		t.Errorf("SQLSTATE missing from Reason: %q", broken.Reason)
 	}
 	// Idle DB: polls succeeded, just nothing active.
 	idle := profileFrom(ashResult{attempts: 50, failures: 0}, nil)

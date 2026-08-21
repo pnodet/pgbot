@@ -182,3 +182,30 @@ func TestFull_rendersDetailSections(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminal_fullShowsWaitSamplerError(t *testing.T) {
+	c := sampleContext()
+	c.WaitProfile = &model.WaitProfile{
+		Available: false,
+		Reason:    "wait sampler failed: all 50 polls errored: ERROR: integer out of range (SQLSTATE 22003)",
+	}
+	var buf bytes.Buffer
+	if err := Terminal(&buf, c, Options{Color: false, Full: true}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "WHERE TIME WENT") {
+		t.Error("--full should surface a failed wait sampler, not omit it")
+	}
+	if !strings.Contains(out, "22003") {
+		t.Error("--full wait-sampler failure should include the captured SQLSTATE")
+	}
+	c.WaitProfile.Reason = model.WaitSamplerDisabledReason
+	buf.Reset()
+	if err := Terminal(&buf, c, Options{Color: false, Full: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "WHERE TIME WENT") {
+		t.Error("a disabled sampler (--ash-hz 0) must stay silent")
+	}
+}

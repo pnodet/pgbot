@@ -179,6 +179,7 @@ func Run(ctx context.Context, t *conn.Target, opts Options) (*model.Context, err
 	} else {
 		out.WaitProfile = &model.WaitProfile{Available: false, Reason: model.WaitSamplerDisabledReason}
 	}
+	stampColdStart(out)
 	return out, nil
 }
 

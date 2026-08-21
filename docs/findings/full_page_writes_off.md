@@ -79,6 +79,11 @@ expires = "2027-01-01"
 - It cannot tell a deliberate, storage-justified `off` from an accidental one.
 - A managed provider may set and lock this GUC; the value shown may be the provider's.
 
+## On Neon
+
+Expected. Torn-page protection is irrelevant: pages are reconstructed by the
+pageserver from WAL. pgbot moves this to `provider_expected`.
+
 ## Related
 
 - [fsync_off](fsync_off.md) — the companion crash-durability knob; both must be `on`

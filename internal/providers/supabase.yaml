@@ -1,0 +1,15 @@
+name: supabase
+assume_ssd: true
+settings_layer:
+  conf_file: false
+  alter_system: false
+  alter_db_role: true
+  restart: true
+overrides:
+  archiving_disabled:
+    verdict: reframe
+    severity: info
+    explanation: >-
+      archive_mode is off because PITR is provided by Supabase's backup window,
+      outside archive_command.
+    console_hint: Verify PITR / backup retention in the Supabase dashboard.

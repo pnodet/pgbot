@@ -45,6 +45,7 @@ type ashResult struct {
 	span     time.Duration
 	attempts int
 	failures int
+	firstErr error // first distinct poll error; SQLSTATE is otherwise discarded
 }
 
 // ashPollBudget is the per-poll deadline. It is deliberately NOT the tick
@@ -80,12 +81,18 @@ func sampleWaits(ctx context.Context, t *conn.Target, caps conn.Capabilities, hz
 		res.attempts++
 		rows, err := t.Pool.Query(pctx, sql)
 		if err != nil {
-			res.failures++ // drop this poll, keep going
+			res.failures++
+			if res.firstErr == nil {
+				res.firstErr = err
+			}
 			return
 		}
 		got, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[WaitSample])
 		if err != nil {
 			res.failures++
+			if res.firstErr == nil {
+				res.firstErr = err
+			}
 			return
 		}
 		res.samples = append(res.samples, got...)
@@ -115,8 +122,11 @@ func sampleWaits(ctx context.Context, t *conn.Target, caps conn.Capabilities, hz
 // completes — the sampler never fails it.
 func profileFrom(ash ashResult, texts map[int64]string) *model.WaitProfile {
 	if ash.attempts > 0 && ash.failures == ash.attempts {
-		return &model.WaitProfile{Available: false,
-			Reason: fmt.Sprintf("wait sampler failed: all %d polls errored", ash.attempts)}
+		reason := fmt.Sprintf("wait sampler failed: all %d polls errored", ash.attempts)
+		if ash.firstErr != nil {
+			reason = fmt.Sprintf("%s: %s", reason, conn.RedactConnString(ash.firstErr.Error()))
+		}
+		return &model.WaitProfile{Available: false, Reason: reason}
 	}
 	return buildWaitProfile(ash.samples, ash.span, texts)
 }

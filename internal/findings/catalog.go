@@ -431,6 +431,39 @@ var catalog = map[string]Meta{
 		Scope:   "workload",
 		Related: []string{"query_slowdown"},
 	},
+	"settings_not_durable": {
+		Severity: "info", CriticalWhen: "",
+		Dimension: "risk", ObjectClass: "setting",
+		Scope:    "infra",
+		Requires: []string{"an AlterDBRole-only provider"},
+		Related:  []string{"statement_timeout_unset", "random_page_cost_high", "io_timing_off"},
+	},
+	"lfc_hit_low": {
+		Severity: "warn", CriticalWhen: "",
+		Dimension: "latency", ObjectClass: "cluster",
+		Scope:    "workload",
+		Requires: []string{"neon"},
+		Related:  []string{"low_cache_hit"},
+	},
+	"compute_replaced": {
+		Severity: "info", CriticalWhen: "",
+		Dimension: "throughput", ObjectClass: "cluster",
+		Scope:    "history",
+		Requires: []string{"neon", "a baseline snapshot"},
+		Related:  []string{"high_rollback_ratio"},
+	},
+	"cluster_size_high": {
+		Severity: "warn", CriticalWhen: "at 95% of neon.max_cluster_size",
+		Dimension: "storage", ObjectClass: "cluster",
+		Scope:    "infra",
+		Requires: []string{"neon"},
+	},
+	"deprecated_extension": {
+		Severity: "info", CriticalWhen: "",
+		Dimension: "risk", ObjectClass: "cluster",
+		Scope:    "schema",
+		Requires: []string{"neon"},
+	},
 }
 
 // metaFindings are config-hygiene notes the suppression system emits about
@@ -551,6 +584,11 @@ var summaries = map[string]string{
 	"high_rollback_ratio":          "an unusually high share of transactions roll back",
 	"pg_stat_statements_missing":   "pg_stat_statements isn't enabled — no query-level visibility",
 	"stale_stats_window":           "the cumulative statistics window is very old — rates are near-meaningless",
+	"settings_not_durable":         "tuning GUCs are session-scoped and will not survive a compute swap",
+	"lfc_hit_low":                  "Neon's Local File Cache hit ratio is low — getpage traffic to the pageserver",
+	"compute_replaced":             "neon.compute_id changed across recent snapshots — frequent suspend/replace",
+	"cluster_size_high":            "project size is approaching neon.max_cluster_size",
+	"deprecated_extension":         "an installed extension is listed in neon.deprecated_extensions",
 }
 
 // Summary returns the one-line catalogue description for a finding id.

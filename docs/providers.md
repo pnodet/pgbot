@@ -21,13 +21,19 @@ can't, and the exact steps to unblock the degraded paths.
 | Google Cloud SQL | 📄 yes, via `cloudsqlsuperuser` | 📄 instance flag | 📄 no (direct) | 📄 yes | ⏳ unverified |
 | Azure Flexible Server | 📄 yes, via `azure_pg_admin` | 📄 two server params + restart | 📄 no (direct) | 📄 yes | ⏳ unverified |
 | Supabase | ⏳ limited (no superuser) | 📄 preloaded | 📄 **yes** (`:6543`) | 📄 yes | 📄 documented |
-| Neon | ⏳ limited (no superuser) | 📄 preloaded | 📄 **yes** (`-pooler` host) | ❌ **no** (scale-to-zero) | 📄 documented |
+| Neon | ⏳ limited (no superuser) | 📄 preloaded | 📄 **yes** (`-pooler` host) | 📄 **yes** (pgstat persists) | 📄 documented |
 
 Legend: ✅ confirmed live · 📄 documented, not yet live-tested · ⏳ unknown, needs a live check · ❌ not supported / notable limitation.
 
 pgbot detects the provider from the host, `version()` text, and provider-specific
-`pg_settings` markers (`rds.*`, `cloudsql.*`, `azure.*`, `aurora_version()`), so
-detection works even when the host is a bare IP or sits behind a proxy.
+`pg_settings` markers (`rds.*`, `cloudsql.*`, `azure.*`, `neon.*`,
+`aurora_version()`, `synchronous_standby_names=walproposer`). Detection
+confidence is 1.0 only with a primary signal plus a confirmation. A YAML
+provider profile then classifies findings as keep / expected / reframe without
+branching rule logic on the provider name. Expected items appear under
+`provider_expected` in `--json` and as **Expected on neon (N)** in the report;
+they do not affect the health score. Override with `--provider-profile path.yaml`
+in tests.
 
 ---
 
@@ -81,7 +87,19 @@ detection works even when the host is a bare IP or sits behind a proxy.
 - **`pg_monitor`:** no superuser; grantability to a custom role needs live confirmation.
 - **`pg_stat_statements`:** preloaded — just `CREATE EXTENSION pg_stat_statements;`.
 - **Pooler:** the pooled endpoint uses a **`-pooler` host suffix** (PgBouncer transaction mode). pgbot detects it and proceeds with a note.
-- **Idle/stats:** **scale-to-zero.** After the compute suspends, cumulative statistics are discarded; the first run after a wake sees a near-zero stats window. This is the canonical case pgbot's cold-window detection (T2) exists for — counter-based findings are suppressed until the window exceeds 15 minutes, and the wait-event profile (ASH) may be the only usable signal.
+- **Idle/stats:** **scale-to-zero.** After the compute suspends, **pgstat
+  persists** on the next wake (the in-memory counters are not discarded). The
+  first inspect after a wake is still a **cold start** (`uptime < 60s` or
+  postmaster started during the sample window): sampled findings are suppressed
+  and a banner tells you the snapshot largely measures pgbot waking the
+  database. Pass `--warm[=45s]` to hold the connection (compute stays
+  billed-awake) before opening the sample window. Stock Neon settings
+  (`fsync=off`, `full_page_writes=off`, `ignore_checksum_failure=on`) are
+  **expected** — they land in `provider_expected`, not as criticals. Tune GUCs
+  with `ALTER DATABASE … SET`, not `postgresql.conf` / `ALTER SYSTEM`.
+  Neon-positive signals: LFC hit ratio (`lfc_hit_low`), cluster size vs
+  `neon.max_cluster_size` (8 KiB pages), compute replacement cadence, and
+  deprecated extensions.
 
 ---
 

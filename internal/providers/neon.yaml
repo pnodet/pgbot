@@ -1,0 +1,63 @@
+name: neon
+assume_ssd: true
+scale_to_zero: true
+settings_layer:
+  conf_file: false
+  alter_system: false
+  alter_db_role: true
+  restart: false
+proposer_names: [walproposer]
+monitoring_apps:
+  - pgbot
+  - compute_ctl
+  - compute-monitor
+  - pgbouncer
+overrides:
+  fsync_off:
+    verdict: expected
+    explanation: >-
+      Durability is not compute-local on Neon. Every commit is acknowledged by a
+      quorum of safekeepers (synchronous_commit=on, synchronous_standby_names=walproposer)
+      before returning; the compute node's local disk is a disposable cache. Do not
+      turn fsync on — ALTER SYSTEM is blocked, and the setting is not the durability path.
+  full_page_writes_off:
+    verdict: expected
+    explanation: >-
+      Torn-page protection is irrelevant on Neon: pages are reconstructed by the
+      pageserver from the WAL stream; the compute never crash-recovers from its own
+      data directory (restart_after_crash=off corroborates).
+  ignore_checksum_failure_on:
+    verdict: expected
+    explanation: >-
+      ignore_checksum_failure applies to the compute's local file cache, not the
+      durable copy. Integrity is enforced at the storage layer.
+  checksums_disabled:
+    verdict: expected
+    explanation: >-
+      Data checksums on the compute's local cache are not the integrity path; the
+      storage layer checksums the durable copy. The generic remediation (pg_checksums
+      offline / re-initdb) is impossible on Neon.
+  archiving_disabled:
+    verdict: reframe
+    severity: info
+    explanation: >-
+      archive_mode is off because PITR exists via Neon's restore window / branch
+      history, outside archive_command. This is expected, not a missing backup.
+    console_hint: >-
+      Verify your project's restore window (history retention) in the Neon console — it varies by plan.
+  random_page_cost_high:
+    verdict: reframe
+    remediation: "ALTER DATABASE {{database}} SET random_page_cost = 1.1;"
+  statement_timeout_unset:
+    verdict: reframe
+    remediation: "ALTER DATABASE {{database}} SET statement_timeout = '60s'; with per-session overrides for long jobs."
+  io_timing_off:
+    verdict: reframe
+    remediation: "ALTER DATABASE {{database}} SET track_io_timing = on;"
+  # Pre-registered so future memory-ratio rules cannot regress a stock Neon compute.
+  shared_buffers_ratio:
+    verdict: expected
+    explanation: Neon sizes compute; shared_buffers is not a user-tunable durability or cache knob.
+  effective_cache_size_sanity:
+    verdict: expected
+    explanation: effective_cache_size on Neon reflects the Local File Cache, not shared_buffers, and will not match naive ratio heuristics.

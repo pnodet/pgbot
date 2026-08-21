@@ -116,6 +116,13 @@ it from the exit code, so a stale entry here quietly hides a real durability gap
 - On a managed provider, the platform may manage a hidden sync standby of its own that
   is not visible in `pg_stat_replication`.
 
+## On Neon
+
+`synchronous_standby_names=walproposer` is the safekeeper path, not a missing
+user standby. pgbot treats an **active** `wal_proposer_slot` as satisfying the
+requirement. If that slot is inactive, this finding still fires — safekeeper
+connectivity may be down; check Neon status.
+
 ## Related
 
 - [replica_lag_time](replica_lag_time.md) — a standby can be connected and counted as

@@ -77,6 +77,12 @@ expires = "2027-01-01"
 - It cannot see timeouts enforced outside Postgres — at PgBouncer, a proxy, or in the
   application's query layer.
 
+## On Neon
+
+Conf-file edits and `ALTER SYSTEM` are unavailable. Use
+`ALTER DATABASE … SET statement_timeout = '60s'` so the setting survives compute
+swaps.
+
 ## Related
 
 - [long_running_transaction](long_running_transaction.md) — the concrete harm an

@@ -27,10 +27,10 @@ type v100Consumer struct {
 
 // TestV100ConsumerParsesCurrent asserts a v1.0.0-shaped consumer still parses the
 // current output: additive-only means the fields it depends on are intact and the
-// newer keys (events, wait_profile, and the 1.2.0 IndexStat columns/method) are
-// simply ignored.
+// newer keys (events, wait_profile, 1.2.0 IndexStat columns/method, and 1.3.0
+// provider_expected / cold_start / neon) are simply ignored.
 func TestV100ConsumerParsesCurrent(t *testing.T) {
-	// A realistic Context carrying every additive surface, including 1.2.0's.
+	// A realistic Context carrying every additive surface, including 1.3.0's.
 	reset := time.Now().UTC()
 	age := int64(4 * 3600)
 	c := &Context{
@@ -44,6 +44,9 @@ func TestV100ConsumerParsesCurrent(t *testing.T) {
 			Schema: "public", Table: "a", Name: "a_idx", Bytes: 1 << 20,
 			Columns: []string{"customer_id"}, Method: "btree", Unique: false, Primary: false,
 		}}},
+		ProviderExpected: []ExpectedFinding{{ID: "fsync_off", Title: "fsync is off"}},
+		ColdStart:        true,
+		ColdStartReason:  "uptime < 60s",
 		Findings: []Finding{{
 			ID: "unused_indexes", Severity: SeverityWarn, Title: "3 unused indexes", Detail: "…",
 			Evidence: []string{"public.a.idx"}, Remediation: "drop it",

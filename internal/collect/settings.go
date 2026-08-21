@@ -17,9 +17,10 @@ var sqlSettings string
 type settingsCollector struct{}
 
 type settingRow struct {
-	Name  string `db:"name"`
-	Value string `db:"value"`
-	Kind  string `db:"kind"`
+	Name   string `db:"name"`
+	Value  string `db:"value"`
+	Kind   string `db:"kind"`
+	Source string `db:"source"`
 }
 
 func (settingsCollector) Name() string                     { return "settings" }
@@ -55,8 +56,11 @@ func (settingsCollector) Assemble(c *model.Context, _ conn.Capabilities, s sampl
 		c.Settings = &model.Settings{Section: unavail(s.Err, "pg_settings unavailable")}
 		return
 	}
-	set := &model.Settings{Section: model.Section{Exactness: model.ExactnessScraped}, Overrides: map[string]string{}, Params: map[string]string{}}
+	set := &model.Settings{Section: model.Section{Exactness: model.ExactnessScraped}, Overrides: map[string]string{}, Params: map[string]string{}, Sources: map[string]string{}}
 	for _, r := range rows {
+		if r.Source != "" {
+			set.Sources[r.Name] = r.Source
+		}
 		if r.Kind == "tuning" {
 			set.Params[r.Name] = r.Value
 		} else {

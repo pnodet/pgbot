@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pgrundev/pgbot/internal/model"
@@ -326,9 +327,90 @@ func TestHighRollbacks_gatedOnVolume(t *testing.T) {
 	}
 	// Same ratio with real volume → fires.
 	busy := &model.Context{Window: model.Window{SampleSeconds: 1},
-		Health: &model.Health{RollbackRatio: ptr(0.50), TPS: ptr(200)}}
+		Health:   &model.Health{RollbackRatio: ptr(0.50), TPS: ptr(200)},
+		Activity: &model.Activity{ByApp: map[string]int{"api": 4}},
+	}
 	if has(Compute(busy), "high_rollback_ratio") == nil {
 		t.Error("a high ratio over real volume should fire")
+	}
+}
+
+func TestHighRollbacks_neonProbeNoise(t *testing.T) {
+	c := &model.Context{
+		Server:   model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0},
+		Window:   model.Window{SampleSeconds: 5},
+		Health:   &model.Health{RollbackRatio: ptr(0.41), TPS: ptr(4)}, // 20 tx < max(100, 100)
+		Activity: &model.Activity{ByApp: map[string]int{"pgbot": 1, "compute_ctl": 1}},
+	}
+	f := has(Compute(c), "high_rollback_ratio")
+	if f != nil && f.Confidence > 0.2 {
+		t.Errorf("Neon probe window must suppress or emit at ≤0.2, got %+v", f)
+	}
+}
+
+func TestHighRollbacks_clientWorkload(t *testing.T) {
+	c := &model.Context{
+		Server:   model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0, UptimeSeconds: 3600},
+		Window:   model.Window{SampleSeconds: 5},
+		Health:   &model.Health{RollbackRatio: ptr(0.41), TPS: ptr(50)},
+		Activity: &model.Activity{ByApp: map[string]int{"api": 8}},
+	}
+	f := has(Compute(c), "high_rollback_ratio")
+	if f == nil || f.Confidence <= 0.2 {
+		t.Fatalf("client backends + volume must fire normally, got %+v", f)
+	}
+}
+
+func TestColdStart_suppressesSampled(t *testing.T) {
+	c := &model.Context{
+		ColdStart: true,
+		Window:    model.Window{SampleSeconds: 5},
+		Health:    &model.Health{RollbackRatio: ptr(0.50), TPS: ptr(200), CacheHitRatio: ptr(0.80), CacheBlocks: i64(50_000)},
+		Activity:  &model.Activity{ByApp: map[string]int{"api": 4}},
+	}
+	fs := Compute(c)
+	if has(fs, "high_rollback_ratio") != nil {
+		t.Error("cold start must suppress sampled high_rollback_ratio")
+	}
+	if has(fs, "low_cache_hit") != nil {
+		t.Error("cold start must suppress sampled low_cache_hit")
+	}
+}
+
+func TestSettingsNotDurable(t *testing.T) {
+	c := &model.Context{
+		Server: model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0, Database: "neondb"},
+		Settings: &model.Settings{
+			Params:  map[string]string{"statement_timeout": "15s"},
+			Sources: map[string]string{"statement_timeout": "session"},
+		},
+	}
+	f := has(Compute(c), "settings_not_durable")
+	if f == nil || f.Severity != model.SeverityInfo {
+		t.Fatalf("session-sourced GUC on Neon must fire, got %+v", f)
+	}
+	if !strings.Contains(f.Remediation, "ALTER DATABASE") {
+		t.Errorf("remediation must be ALTER DATABASE, got %q", f.Remediation)
+	}
+}
+
+func TestNeonClusterSizeAndLFC(t *testing.T) {
+	hit := 0.70
+	c := &model.Context{
+		Server: model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0},
+		Neon: &model.NeonStatus{
+			Section:         model.Section{Exactness: model.ExactnessScraped},
+			LFCHitRatio:     &hit,
+			DBSizeBytes:     125 << 30,
+			MaxClusterBytes: 128 << 30, // 97.7% → critical
+		},
+	}
+	if has(Compute(c), "lfc_hit_low") == nil {
+		t.Error("LFC hit 70% must fire")
+	}
+	f := has(Compute(c), "cluster_size_high")
+	if f == nil || f.Severity != model.SeverityCritical {
+		t.Errorf("93%% of cluster size must be critical, got %+v", f)
 	}
 }
 

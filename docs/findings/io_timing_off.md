@@ -74,7 +74,12 @@ expires = "2027-01-01"
 
 - It reads the setting, not the **actual** timing overhead on this host — that needs
   `pg_test_timing` and knowledge of the clock source, which live below Postgres.
-- A managed provider may not expose or permit changing `track_io_timing` at all.
+-   A managed provider may not expose or permit changing `track_io_timing` at all.
+
+## On Neon
+
+Use `ALTER DATABASE … SET track_io_timing = on;` — a reload does not apply, and
+database-level settings survive compute swaps.
 
 ## Related
 

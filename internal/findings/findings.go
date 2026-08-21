@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pgrundev/pgbot/internal/model"
+	"github.com/pgrundev/pgbot/internal/providers"
 )
 
 // Thresholds for the rules, in one place so they read like the docs.
@@ -26,7 +27,7 @@ const (
 	preparedXactWarnSec   = 300   // a prepared (2PC) transaction open > 5 min is likely abandoned
 	preparedXactCritSec   = 3600  // > 1h — it never times out; blocks vacuum until resolved
 	rollbackRatioWarn     = 0.10  // >10% of transactions rolling back
-	rollbackMinTxns       = 20    // below this many transactions in the window the ratio is noise
+	rollbackMinTxnsFloor  = 100   // volume gate: max(100, 20 × window_seconds)
 	staleStatsWarnDays    = 30    // rates computed over a very old window are near-meaningless
 	seqScanTableMinRows   = 50000 // only flag seq-scan-heavy on tables big enough to matter
 	partitionSeqScanMin   = 1000  // aggregate seq scans across a partitioned table's partitions
@@ -133,7 +134,9 @@ var knownIDs = map[string]bool{
 	"full_page_writes_off": true, "autovacuum_off": true, "random_page_cost_high": true,
 	"work_mem_overcommit": true, "statement_timeout_unset": true, "io_timing_off": true,
 	"high_rollback_ratio": true, "pg_stat_statements_missing": true,
-	"stale_stats_window": true,
+	"stale_stats_window":   true,
+	"settings_not_durable": true, "lfc_hit_low": true, "compute_replaced": true,
+	"cluster_size_high": true, "deprecated_extension": true,
 	// B2 meta-findings (the suppression system reporting on itself).
 	"suppression_expired": true, "suppression_unused": true,
 }
@@ -209,6 +212,12 @@ func ComputeWithTunables(c *model.Context, tun Tunables) []model.Finding {
 	missingPgss(c, add)
 	pgssEntriesEvicted(c, add)
 	staleStatsWindow(c, add)
+	settingsNotDurable(c, add)
+	neonFindings(c, add)
+
+	// Provider profile: suppress expected-on-this-platform findings, reframe
+	// remediations. Rules stay provider-agnostic; this is the only name lookup.
+	f = applyProviderProfile(c, f)
 
 	// T9 ordering: risk (time-to-incident) is pinned to the top — a wraparound or
 	// an invalid index outranks any storage or latency win. Within that, sort by
@@ -1001,7 +1010,7 @@ func lowCacheHit(c *model.Context, add func(model.Finding)) {
 	}
 	// A ratio over a few hundred blocks is noise, not a signal — a few cold reads
 	// swing it by tens of points between runs (the same reasoning as
-	// rollbackMinTxns for high_rollback_ratio). PR#1.
+	// rollbackMinTxnsFloor for high_rollback_ratio). PR#1.
 	if !c.Health.CacheHitUsable() {
 		return
 	}
@@ -1402,25 +1411,40 @@ func horizonRemediation(source string) string {
 func failoverReadiness(c *model.Context, add func(model.Finding), tun Tunables) {
 	// sync_rep_degraded — the important one. Not visible in any latency graph.
 	sc := settingParam(c, "synchronous_commit")
-	required := requiredSyncStandbys(settingParam(c, "synchronous_standby_names"))
+	names := settingParam(c, "synchronous_standby_names")
+	required := requiredSyncStandbys(names)
 	if required > 0 && (sc == "on" || sc == "remote_write" || sc == "remote_apply") {
-		got := 0
-		if c.Replication != nil {
-			for _, r := range c.Replication.Replicas {
-				if r.SyncState == "sync" || r.SyncState == "quorum" {
-					got++
+		p := providers.For(c.Server.Provider)
+		if p.IsProposer(names) {
+			if !proposerSlotActive(c, p) {
+				add(model.Finding{
+					ID: "sync_rep_degraded", Severity: model.SeverityCritical,
+					Title:       "Synchronous replication degraded — walproposer slot inactive",
+					Detail:      "walproposer slot inactive — safekeeper connectivity may be down; check Neon status",
+					Remediation: "Check Neon status and safekeeper connectivity; the compute's walproposer slot should be active with wal_status=reserved.",
+					Impact:      impact(model.DimRisk, 88, "walproposer slot inactive", "proposer name in synchronous_standby_names with no active matching slot"),
+					Confidence:  0.9,
+				})
+			}
+		} else {
+			got := 0
+			if c.Replication != nil {
+				for _, r := range c.Replication.Replicas {
+					if r.SyncState == "sync" || r.SyncState == "quorum" {
+						got++
+					}
 				}
 			}
-		}
-		if got < required {
-			add(model.Finding{
-				ID: "sync_rep_degraded", Severity: model.SeverityCritical,
-				Title:       fmt.Sprintf("Synchronous replication degraded — %d of %d required sync standbys present", got, required),
-				Detail:      "synchronous_standby_names requires sync standbys and synchronous_commit waits for them, but fewer are connected in sync/quorum state than required. Either writes are about to hang waiting for a standby that isn't there, or — if synchronous_commit was quietly relaxed — the RPO guarantee everyone believes in has silently stopped applying.",
-				Remediation: "Reconnect or replace the missing sync standby, and confirm synchronous_standby_names matches the standbys actually running.",
-				Impact:      impact(model.DimRisk, 88, fmt.Sprintf("%d/%d sync standbys", got, required), "sync_state count vs synchronous_standby_names"),
-				Confidence:  0.9,
-			})
+			if got < required {
+				add(model.Finding{
+					ID: "sync_rep_degraded", Severity: model.SeverityCritical,
+					Title:       fmt.Sprintf("Synchronous replication degraded — %d of %d required sync standbys present", got, required),
+					Detail:      "synchronous_standby_names requires sync standbys and synchronous_commit waits for them, but fewer are connected in sync/quorum state than required. Either writes are about to hang waiting for a standby that isn't there, or — if synchronous_commit was quietly relaxed — the RPO guarantee everyone believes in has silently stopped applying.",
+					Remediation: "Reconnect or replace the missing sync standby, and confirm synchronous_standby_names matches the standbys actually running.",
+					Impact:      impact(model.DimRisk, 88, fmt.Sprintf("%d/%d sync standbys", got, required), "sync_state count vs synchronous_standby_names"),
+					Confidence:  0.9,
+				})
+			}
 		}
 	}
 
@@ -1521,6 +1545,27 @@ func leadingInt(s string) int {
 		return n
 	}
 	return 0
+}
+
+func proposerSlotActive(c *model.Context, p *providers.Profile) bool {
+	if c.Replication == nil {
+		return false
+	}
+	want := map[string]struct{}{"wal_proposer_slot": {}}
+	for _, n := range p.ProposerNames {
+		n = strings.ToLower(n)
+		want[n] = struct{}{}
+		want[n+"_slot"] = struct{}{}
+	}
+	for _, s := range c.Replication.Slots {
+		if !s.Active {
+			continue
+		}
+		if _, ok := want[strings.ToLower(s.Name)]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // replicaDisconnected returns the name of a standby that was in the baseline but
@@ -2005,7 +2050,7 @@ func configSanity(c *model.Context, add func(model.Finding)) {
 	}
 	// random_page_cost=4 is the rotational-disk default; on SSD-backed managed
 	// providers the planner then systematically under-uses index scans.
-	if rpc, err := strconv.ParseFloat(settingParam(c, "random_page_cost"), 64); err == nil && rpc >= 4 && cloudProvider(c) {
+	if rpc, err := strconv.ParseFloat(settingParam(c, "random_page_cost"), 64); err == nil && rpc >= 4 && providers.For(c.Server.Provider).AssumeSSD {
 		add(model.Finding{
 			ID: "random_page_cost_high", Object: "setting:random_page_cost", Severity: model.SeverityWarn,
 			Title:       fmt.Sprintf("random_page_cost=%g on %s (SSD) — planner under-uses indexes", rpc, orUnknownSetting(c.Server.Provider)),
@@ -2054,6 +2099,37 @@ func cloudProvider(c *model.Context) bool {
 		return true
 	}
 	return false
+}
+
+func applyProviderProfile(c *model.Context, fs []model.Finding) []model.Finding {
+	p := providers.For(c.Server.Provider)
+	kept, expected := providers.Apply(p, fs, c.Server.ProviderConfidence, c.Server.Database)
+	if c.ColdStart {
+		kept = dropSampled(kept)
+	}
+	c.ProviderExpected = expected
+	return kept
+}
+
+var sampledFindingIDs = map[string]bool{
+	"high_rollback_ratio":  true,
+	"low_cache_hit":        true,
+	"wait_lock_contention": true,
+	"wait_io_bound":        true,
+	"wait_lwlock_pressure": true,
+	"work_mem_low":         true,
+	"checkpoints_forced":   true,
+}
+
+func dropSampled(fs []model.Finding) []model.Finding {
+	out := fs[:0:0]
+	for _, f := range fs {
+		if sampledFindingIDs[f.ID] {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // parseMemBytes parses a Postgres memory setting ("4MB", "8192kB", "1GB") to bytes.
@@ -2118,21 +2194,59 @@ func highRollbacks(c *model.Context, add func(model.Finding)) {
 	if c.Health == nil || c.Health.RollbackRatio == nil || *c.Health.RollbackRatio < rollbackRatioWarn {
 		return
 	}
-	// A ratio computed over a handful of transactions is noise (2 rollbacks out of
-	// 4 reads as 50%). Require enough volume in the window to trust it — TPS × the
-	// sample seconds ≈ the transactions actually observed.
-	if c.Health.TPS == nil || *c.Health.TPS*c.Window.SampleSeconds < rollbackMinTxns {
+	window := c.Window.SampleSeconds
+	if window <= 0 {
+		window = 1
+	}
+	if c.Health.TPS == nil {
 		return
+	}
+	txns := *c.Health.TPS * window
+	floor := math.Max(rollbackMinTxnsFloor, 20*window)
+	if txns < floor {
+		return
+	}
+	p := providers.For(c.Server.Provider)
+	conf := 0.5
+	var caveats []string
+	switch {
+	case c.Activity == nil || c.Activity.Exactness == model.ExactnessUnavailable:
+		conf = 0.2
+		caveats = append(caveats, "activity section unavailable — cannot tell application backends from platform probes")
+	case !hasNonMonitoringClients(c, p):
+		conf = 0.2
+		caveats = append(caveats, "only platform/monitoring backends were connected during the window — rollbacks are almost certainly probe artifacts")
 	}
 	add(model.Finding{
 		ID: "high_rollback_ratio", Severity: model.SeverityWarn,
-		Title:  fmt.Sprintf("Rollback ratio %.1f%% over the sample window", *c.Health.RollbackRatio*100),
-		Detail: "A high share of transactions are rolling back. Often application error handling or failed constraint checks; worth confirming it's intended.",
+		Title:   fmt.Sprintf("Rollback ratio %.1f%% over the sample window", *c.Health.RollbackRatio*100),
+		Detail:  "A high share of transactions are rolling back. Often application error handling or failed constraint checks; worth confirming it's intended.",
+		Caveats: caveats,
 		Impact: impact(model.DimThroughput, math.Min(35, *c.Health.RollbackRatio*100),
 			fmt.Sprintf("%.1f%% rolling back", *c.Health.RollbackRatio*100),
 			"xact_rollback/(commit+rollback) over the window"),
-		Confidence: 0.5,
+		Confidence: conf,
 	})
+}
+
+func hasNonMonitoringClients(c *model.Context, p *providers.Profile) bool {
+	if c.Activity == nil {
+		return false
+	}
+	if len(c.Activity.ByApp) > 0 {
+		for app, n := range c.Activity.ByApp {
+			if n > 0 && !p.IsMonitoringApp(app) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range c.Activity.Connections {
+		if g.Count > 0 && !p.IsMonitoringApp(g.AppName) {
+			return true
+		}
+	}
+	return false
 }
 
 func missingPgss(c *model.Context, add func(model.Finding)) {

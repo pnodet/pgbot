@@ -87,6 +87,11 @@ expires = "2026-09-01"
 - It sees this GUC's value, not the checksum failures it is masking; with it on, the
   `checksum_failures` counter may under-report.
 
+## On Neon
+
+Expected. `ignore_checksum_failure` applies to the compute's local file cache, not
+the durable copy. Integrity is enforced at the storage layer.
+
 ## Related
 
 - [checksum_failures](checksum_failures.md) — the actual corruption signal this

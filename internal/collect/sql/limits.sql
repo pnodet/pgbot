@@ -12,9 +12,15 @@
 -- connections are excluded too (pid <> pg_backend_pid() is rewritten by
 -- Target.ExcludeSelf to drop all of them) so the monitor doesn't inflate the very
 -- connection-saturation percentage it reports.
+--
+-- xid age is computed via xid8 subtraction, not age(). age() returns int4 and
+-- raises SQLSTATE 22003 on platforms (Neon) whose xid space does not fit in
+-- signed 32-bit. pg_current_xact_id() is PG13+ (the oldest version pgbot tests).
 SELECT (SELECT count(*) FROM pg_stat_activity
           WHERE backend_type = 'client backend'
-            AND pid <> pg_backend_pid())::int                       AS conn_used,
-       current_setting('max_connections')::int                    AS conn_max,
-       (SELECT max(age(datfrozenxid)) FROM pg_database)::bigint    AS max_xid_age,
-       (SELECT max(mxid_age(datminmxid)) FROM pg_database)::bigint AS max_mxid_age;
+            AND pid <> pg_backend_pid())::bigint                   AS conn_used,
+       current_setting('max_connections')::bigint                  AS conn_max,
+       (SELECT max((pg_current_xact_id() - datfrozenxid::xid8)::bigint) FROM pg_database) AS max_xid_age,
+       -- mxid_age returns int4; widen immediately. Mixing datminmxid into xid8
+       -- subtraction against pg_current_xact_id() would compare two ID spaces.
+       (SELECT max(mxid_age(datminmxid)::bigint) FROM pg_database)                       AS max_mxid_age;

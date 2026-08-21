@@ -15,6 +15,9 @@ var sqlActivity string
 //go:embed sql/conn_breakdown.sql
 var sqlConnBreakdown string
 
+//go:embed sql/app_names.sql
+var sqlAppNames string
+
 // activity = a point-in-time read of pg_stat_activity.
 type activityCollector struct{}
 
@@ -42,9 +45,15 @@ type avRow struct {
 	MaxAge  float64 `db:"max_age"`
 }
 
+type appRow struct {
+	AppName string `db:"app_name"`
+	N       int    `db:"n"`
+}
+
 type activitySample struct {
 	Rows     []activityRow
 	Conns    []connRow
+	ByApp    []appRow
 	AVWorker avRow
 }
 
@@ -55,8 +64,9 @@ func (activityCollector) Sample(ctx context.Context, t *conn.Target, _ conn.Capa
 	}
 	out := activitySample{Rows: rows}
 	out.Conns, _ = queryMany[connRow](ctx, t, t.ExcludeSelf(sqlConnBreakdown)) // best-effort breakdown
+	out.ByApp, _ = queryMany[appRow](ctx, t, t.ExcludeSelf(sqlAppNames))
 	// Autovacuum worker count + longest-running worker (A19), best-effort.
-	out.AVWorker, _ = queryOne[avRow](ctx, t, `SELECT count(*) FILTER (WHERE backend_type = 'autovacuum worker')::int AS workers,
+	out.AVWorker, _ = queryOne[avRow](ctx, t, `SELECT count(*) FILTER (WHERE backend_type = 'autovacuum worker')::bigint AS workers,
 		coalesce(max(extract(epoch FROM now() - xact_start)) FILTER (WHERE backend_type = 'autovacuum worker'), 0)::float8 AS max_age
 		FROM pg_stat_activity`)
 	return out, nil
@@ -75,6 +85,12 @@ func (activityCollector) Assemble(c *model.Context, _ conn.Capabilities, s sampl
 		act.Connections = append(act.Connections, model.ConnGroup{
 			AppName: r.AppName, User: r.Username, State: r.State, Count: r.N,
 		})
+	}
+	if len(as.ByApp) > 0 {
+		act.ByApp = map[string]int{}
+		for _, r := range as.ByApp {
+			act.ByApp[r.AppName] += r.N
+		}
 	}
 	for _, r := range rows {
 		act.Total += r.N

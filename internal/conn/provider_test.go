@@ -19,11 +19,30 @@ func TestDetectProvider(t *testing.T) {
 		{"rds host", providerMarkers{Host: "x.rds.amazonaws.com", HasRDS: true}, ProviderRDS},
 		{"cloudsql by setting", providerMarkers{Host: "127.0.0.1", HasCloudSQL: true}, ProviderCloudSQL},
 		{"self-hosted", providerMarkers{Host: "127.0.0.1"}, ProviderUnknown},
+		{"neon by GUC + walproposer", providerMarkers{HasNeonGUCs: true, SyncStandbyNames: "walproposer"}, ProviderNeon},
+		{"neon host only", providerMarkers{Host: "ep-x.neon.tech"}, ProviderNeon},
 	}
 	for _, c := range cases {
-		if got := detectProvider(c.m); got != c.want {
+		if got, conf := detectProvider(c.m); got != c.want {
 			t.Errorf("%s: detectProvider = %q, want %q", c.name, got, c.want)
+		} else if c.want != ProviderUnknown && conf < 0.5 {
+			t.Errorf("%s: confidence %.2f too low for a positive detection", c.name, conf)
 		}
+	}
+}
+
+func TestNeonConfidence(t *testing.T) {
+	_, conf := detectProvider(providerMarkers{Host: "ep-x.neon.tech"})
+	if conf >= 1.0 {
+		t.Errorf("host-only neon should be unconfirmed, got %.2f", conf)
+	}
+	_, conf = detectProvider(providerMarkers{HasNeonGUCs: true, SyncStandbyNames: "walproposer", HasNeonExt: true})
+	if conf != 1.0 {
+		t.Errorf("GUC + confirmation should be 1.0, got %.2f", conf)
+	}
+	_, conf = detectProvider(providerMarkers{HasNeonGUCs: true})
+	if conf >= 1.0 {
+		t.Errorf("GUC without confirmation should be <1.0, got %.2f", conf)
 	}
 }
 

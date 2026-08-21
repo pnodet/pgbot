@@ -11,18 +11,19 @@ import (
 // and are SKIPPED (not failed) when a capability is missing — a section is
 // marked unavailable rather than blanking the whole run.
 type Capabilities struct {
-	VersionNum        int
-	VersionText       string
-	Database          string
-	Provider          Provider  // detected managed platform, for provider-specific fixes
-	StartedAt         time.Time // pg_postmaster_start_time(); zero if not readable
-	SystemIdentifier  string    // pg_control_system(); "" if not readable
-	HasStatStatements bool
-	HasHypopg         bool
-	HasPgMonitor      bool
-	InRecovery        bool // pg_is_in_recovery(): true on a standby (A15-0)
-	RecoveryChecked   bool // the probe succeeded, so InRecovery is trustworthy (distinguishes "false" from "unknown")
-	Extensions        []string
+	VersionNum         int
+	VersionText        string
+	Database           string
+	Provider           Provider // detected managed platform, for provider-specific fixes
+	ProviderConfidence float64
+	StartedAt          time.Time // pg_postmaster_start_time(); zero if not readable
+	SystemIdentifier   string    // pg_control_system(); "" if not readable
+	HasStatStatements  bool
+	HasHypopg          bool
+	HasPgMonitor       bool
+	InRecovery         bool // pg_is_in_recovery(): true on a standby (A15-0)
+	RecoveryChecked    bool // the probe succeeded, so InRecovery is trustworthy (distinguishes "false" from "unknown")
+	Extensions         []string
 	// ExtensionSchemas maps an installed extension to the namespace its objects
 	// live in (pg_extension.extnamespace). Supabase installs pg_stat_statements
 	// (and hypopg) in "extensions", not public, and a dedicated read-only role

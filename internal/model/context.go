@@ -63,6 +63,13 @@ type Context struct {
 	Events                []Event      `json:"events,omitempty"`       // what changed since the last run (T7)
 	WaitProfile           *WaitProfile `json:"wait_profile,omitempty"` // where time went, from ASH sampling (T8)
 	Findings              []Finding    `json:"findings"`
+	// ProviderExpected holds findings the active provider profile classified as
+	// expected-on-this-platform (e.g. fsync=off on Neon). They are NOT in
+	// Findings and do not affect the health score.
+	ProviderExpected []ExpectedFinding `json:"provider_expected,omitempty"`
+	ColdStart        bool              `json:"cold_start,omitempty"`
+	ColdStartReason  string            `json:"cold_start_reason,omitempty"`
+	Neon             *NeonStatus       `json:"neon,omitempty"`
 	// ConfigWarnings are non-fatal problems in the loaded .pgbot.toml — an unknown
 	// finding ID, an unknown threshold key, a malformed glob (B2-1). A typo'd rule
 	// silently not applying is the exact failure suppression exists to prevent, so
@@ -182,17 +189,18 @@ type Limits struct {
 
 // ServerInfo is what we learned at connect time.
 type ServerInfo struct {
-	VersionNum    int        `json:"version_num"`
-	VersionText   string     `json:"version_text"`
-	Database      string     `json:"database"`
-	Provider      string     `json:"provider,omitempty"`    // detected managed platform: rds/aurora/cloudsql/azure/supabase/neon/unknown
-	InRecovery    bool       `json:"in_recovery,omitempty"` // true on a physical standby (A15-0)
-	ViaPooler     bool       `json:"via_pooler,omitempty"`  // connected through a transaction pooler (rates still correct)
-	StartedAt     *time.Time `json:"started_at,omitempty"`  // pg_postmaster_start_time()
-	UptimeSeconds int64      `json:"uptime_seconds"`
-	Extensions    []string   `json:"extensions"`
-	Capabilities  []string   `json:"capabilities"` // human-readable flags that were satisfied
-	HasPgMonitor  bool       `json:"has_pg_monitor"`
+	VersionNum         int        `json:"version_num"`
+	VersionText        string     `json:"version_text"`
+	Database           string     `json:"database"`
+	Provider           string     `json:"provider,omitempty"`            // detected managed platform: rds/aurora/cloudsql/azure/supabase/neon/unknown
+	ProviderConfidence float64    `json:"provider_confidence,omitempty"` // 1.0 = primary signal plus a confirmation
+	InRecovery         bool       `json:"in_recovery,omitempty"`         // true on a physical standby (A15-0)
+	ViaPooler          bool       `json:"via_pooler,omitempty"`          // connected through a transaction pooler (rates still correct)
+	StartedAt          *time.Time `json:"started_at,omitempty"`          // pg_postmaster_start_time()
+	UptimeSeconds      int64      `json:"uptime_seconds"`
+	Extensions         []string   `json:"extensions"`
+	Capabilities       []string   `json:"capabilities"` // human-readable flags that were satisfied
+	HasPgMonitor       bool       `json:"has_pg_monitor"`
 }
 
 // Window describes the sampling interval and how old the underlying cumulative
@@ -259,6 +267,7 @@ type Activity struct {
 	LongestXactSec      float64        `json:"longest_xact_sec"`
 	LongestActiveSec    float64        `json:"longest_active_sec"`
 	Connections         []ConnGroup    `json:"connections,omitempty"`            // top contributors by app/user/state (A13)
+	ByApp               map[string]int `json:"by_app,omitempty"`                 // client-backend count by application_name (unlimited)
 	AutovacuumWorkers   int            `json:"autovacuum_workers,omitempty"`     // running autovacuum workers (A19)
 	AutovacuumMaxAgeSec float64        `json:"autovacuum_max_age_sec,omitempty"` // longest-running autovacuum worker
 }
@@ -568,8 +577,32 @@ type ReplicaRow struct {
 // Settings is non-default pg_settings plus sizes worth surfacing.
 type Settings struct {
 	Section
-	Overrides map[string]string `json:"overrides"`        // name -> current value where != boot_val
-	Params    map[string]string `json:"params,omitempty"` // tuning-relevant params (display values), always present
+	Overrides map[string]string `json:"overrides"`         // name -> current value where != boot_val
+	Params    map[string]string `json:"params,omitempty"`  // tuning-relevant params (display values), always present
+	Sources   map[string]string `json:"sources,omitempty"` // pg_settings.source for the tuning whitelist
+}
+
+// ExpectedFinding is a finding the provider profile suppressed from Findings
+// because it is a known, safe property of the platform — kept for auditability.
+type ExpectedFinding struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Explanation string `json:"explanation"`
+	ConsoleHint string `json:"console_hint,omitempty"`
+}
+
+// NeonStatus is Neon-specific metrics (LFC, compute identity, cluster size).
+// Omitted on every other provider.
+type NeonStatus struct {
+	Section
+	ComputeID            string   `json:"compute_id,omitempty"`
+	MaxClusterBytes      int64    `json:"max_cluster_bytes,omitempty"`
+	DBSizeBytes          int64    `json:"db_size_bytes,omitempty"`
+	LFCHitRatio          *float64 `json:"lfc_hit_ratio,omitempty"`
+	GetpageP50Ms         *float64 `json:"getpage_p50_ms,omitempty"`
+	GetpageP99Ms         *float64 `json:"getpage_p99_ms,omitempty"`
+	DeprecatedExtensions []string `json:"deprecated_extensions,omitempty"`
+	PriorComputeIDs      []string `json:"-"`
 }
 
 // SafetyGuard is one machine-actionable guard against a destructive action. An

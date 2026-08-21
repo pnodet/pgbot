@@ -25,6 +25,8 @@ var clusterWide = map[string]bool{
 	"autovacuum_saturated": true, "autovacuum_long_running": true,
 	// wraparound (max across pg_database)
 	"txid_wraparound": true, "mxid_wraparound": true,
+	"settings_not_durable": true, "lfc_hit_low": true, "compute_replaced": true,
+	"cluster_size_high": true,
 	// archiving / replication
 	"archiving_failing": true, "archiving_stalled": true, "archiving_disabled": true,
 	"sync_rep_degraded": true, "replica_lag_time": true, "replica_disconnected": true,

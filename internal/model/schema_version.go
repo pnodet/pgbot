@@ -10,4 +10,6 @@ package model
 //
 // 1.2.0: additive only — IndexStat gains columns/method/unique/primary (feeding
 // index/code correlation). A 1.1.0 consumer still parses 1.2.0 output.
-const SchemaVersion = "1.2.0"
+// 1.3.0: additive only — provider_expected, cold_start, neon section,
+// Server.provider_confidence, Activity.by_app, Settings.sources.
+const SchemaVersion = "1.3.0"

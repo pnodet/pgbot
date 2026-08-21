@@ -131,6 +131,38 @@ func (s *Store) SameHourYesterday(fingerprint string, now time.Time) (*Snapshot,
 		ORDER BY abs(collected_at - ?) ASC LIMIT 1`, fingerprint, lo, hi, target)
 }
 
+const recentLimit = 8
+
+// Recent returns up to n snapshots for fingerprint, newest first.
+func (s *Store) Recent(fingerprint string, n int) ([]*Snapshot, error) {
+	if n <= 0 {
+		n = recentLimit
+	}
+	rows, err := s.db.Query(`SELECT id, fingerprint, collected_at, context_json
+		FROM snapshots WHERE fingerprint = ? ORDER BY collected_at DESC LIMIT ?`, fingerprint, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Snapshot
+	for rows.Next() {
+		var snap Snapshot
+		var unix int64
+		var raw string
+		if err := rows.Scan(&snap.ID, &snap.Fingerprint, &unix, &raw); err != nil {
+			return nil, err
+		}
+		snap.CollectedAt = time.Unix(unix, 0).UTC()
+		var c model.Context
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			continue
+		}
+		snap.Context = &c
+		out = append(out, &snap)
+	}
+	return out, rows.Err()
+}
+
 // Trend returns up to n recent scalar values of one metric for sparklines,
 // oldest-first.
 func (s *Store) Trend(fingerprint, column string, n int) ([]float64, error) {

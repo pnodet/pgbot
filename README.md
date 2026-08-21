@@ -28,7 +28,7 @@
   <a href="docs/providers.md">Provider notes</a>
 </p>
 
-> **Status: beta.** The `--json` contract is versioned (currently `1.2.0`, JSON
+> **Status: beta.** The `--json` contract is versioned (currently `1.3.0`, JSON
 > Schema published in [`schema/`](schema/)) and breaking changes to it are
 > treated as breaking changes to the tool. The human-readable report is **not**
 > a stable interface — parse `--json`, not the terminal output.
@@ -234,6 +234,8 @@ Key `inspect` flags:
 | Flag | |
 |---|---|
 | `--json` · `--format=text\|json\|sarif\|junit\|prometheus` | output format; SARIF uploads to the GitHub Security tab |
+| `--warm[=45s]` | hold the connection before sampling so a scale-to-zero wake isn't the window |
+| `--provider-profile <path.yaml>` | override the embedded provider profile (tests) |
 | `--fail-on=critical\|warn\|info\|none` | the severity that makes the exit code non-zero (the CI gate) |
 | `--profile=full\|schema` | `schema` runs only catalog-derived findings — safe on an empty CI database |
 | `--fail-on-new <base.json>` | act only on findings not already in a base report (migration PRs) |
@@ -441,9 +443,12 @@ pgbot inspect "postgres://user:pass@ep-xxx.region.aws.neon.tech/dbname?sslmode=r
   automatically** (the driver can't do channel binding; TLS from `sslmode` still
   applies) instead of erroring.
 - `pg_stat_statements` is preloaded — just `CREATE EXTENSION pg_stat_statements;`.
-- **Scale-to-zero:** after idle, Neon suspends the compute and discards stats. The
-  first run after a wake is a *cold window* — pgbot suppresses counter-based
-  findings until the window is old enough, so a reset never reads as a −99% regression.
+- **Scale-to-zero:** after idle, Neon suspends the compute. **pgstat persists**
+  on wake, but the first inspect is still a cold start (`uptime < 60s`). Sampled
+  findings are suppressed; pass `--warm[=45s]` so the sample window starts after
+  the compute is up (it stays billed-awake). Stock settings like `fsync=off` are
+  **expected** — they appear under "Expected on neon", not as criticals. Tune
+  GUCs with `ALTER DATABASE … SET`.
 
 ### Supabase
 
@@ -509,6 +514,7 @@ docker run --rm --network <that-network> -e DATABASE_URL ghcr.io/pgrundev/pgbot 
 pgbot inspect <connection-string>   # URL or libpq DSN, or set $DATABASE_URL
   --json                 emit the versioned, PII-free Context (the agent/script contract)
   --interval 1s          gap between the two counter samples (min 500ms)
+  --warm[=45s]           hold the connection before sampling (scale-to-zero wake)
   --no-store             don't read or write the local baseline
   --no-color             disable ANSI (also honors NO_COLOR and non-TTY)
 
@@ -696,13 +702,13 @@ rates; the rest are point-in-time reads trended against the baseline.
 ## The `--json` contract
 
 `--json` (and `--format=json`) is the interface to build on — a versioned,
-PII-free document (`schema_version`, currently `1.2.0`) whose machine-checkable
+PII-free document (`schema_version`, currently `1.3.0`) whose machine-checkable
 JSON Schema is published in [`schema/`](schema/). Every section carries an
 `exactness` label — `sampled`, `cumulative`, `scraped`, or `unavailable` — so a
 consumer never mistakes a cumulative total for a live rate.
 
 Versioning policy: additive fields bump the minor version and are not breaking —
-a `1.1.0` consumer parses `1.2.0` output unchanged; breaking changes to the
+a `1.2.0` consumer parses `1.3.0` output unchanged; breaking changes to the
 contract are treated as breaking changes to the tool. `pgbot advise --json` has
 its own schema
 ([`schema/pgbot-advise-1.0.0.json`](schema/pgbot-advise-1.0.0.json)).
@@ -736,7 +742,8 @@ pgbot detects the platform (RDS, Aurora, Cloud SQL, Azure Flexible Server,
 Supabase, Neon) and prints the provider-specific steps to enable
 `pg_stat_statements` when it's missing. Supabase (`:6543`) and Neon (`-pooler`)
 default to a pooled endpoint, which pgbot notes without degrading its rates;
-Neon's scale-to-zero discards stats, which pgbot handles as a cold window. Full
+Neon pgstat **persists** across scale-to-zero, but the first inspect after a wake
+is a cold start — pass `--warm` (sampled findings are suppressed otherwise). Full
 per-provider notes and the live-verification checklist are in
 [`docs/providers.md`](docs/providers.md).
 
@@ -902,24 +909,32 @@ has the page.
 
 ## Serverless Postgres (Neon, scale-to-zero)
 
-Scale-to-zero databases (Neon, Databricks Lakebase, and similar) **discard
-in-memory statistics when the compute suspends** — by default after ~5 minutes
-idle. After each wake, `pg_stat_statements` history, cache-hit counters and
-index-scan counts all start again from zero.
+Scale-to-zero databases (Neon, Databricks Lakebase, and similar) suspend the
+compute after idle. On Neon, **pgstat persists** across that wake — counters are
+not discarded — but the first connection is still a **cold start**: uptime is
+under a minute, and sampled rates largely describe pgbot waking the database.
 
 pgbot detects this and **degrades rather than lies**:
 
 - If the statistics were reset (or the server restarted) since the last run, the
   entire `deltas` section is suppressed with a reason — a counter going from 40M
   to 12k is a wake, not a −99.97% change.
-- On a cold window (younger than 15 minutes), counter-based findings — unused
-  indexes, cache-hit, sequential-scan-heavy — are suppressed, because they'd be
-  meaningless or actively dangerous. Gauges (blocking chains, idle-in-transaction,
-  replication lag, invalid indexes) are valid immediately and still reported.
+- On a **cold start** (`uptime < 60s` or postmaster started during the sample
+  window), sampled findings (`high_rollback_ratio`, cache-hit, wait events) are
+  suppressed. Pass `--warm[=45s]` to hold the connection (compute stays
+  billed-awake) before opening the sample window.
+- On a **cold window** (stats younger than 15 minutes), counter-based findings —
+  unused indexes, cache-hit, sequential-scan-heavy — stay suppressed, because
+  they'd be meaningless or actively dangerous. Gauges (blocking chains,
+  idle-in-transaction, replication lag, invalid indexes) are valid immediately
+  and still reported.
+- Stock Neon settings (`fsync=off`, `full_page_writes=off`) land under
+  **Expected on neon**, not as criticals.
 - The report header states the window age plainly.
 
-If you want continuous history, disable scale-to-zero or raise the suspend
-timeout so the statistics survive between runs.
+If you want continuous history, disable scale-to-zero, raise the suspend timeout,
+or schedule inspect during application traffic (pgbot hints at this after several
+consecutive cold-start snapshots).
 
 ## Roadmap and non-goals
 

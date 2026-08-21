@@ -107,6 +107,7 @@ func renderGrouped(b *strings.Builder, st styler, c *model.Context, width int) {
 	emit("CRITICAL", st.crit, crit)
 	emit("WARNING", st.warn, warn)
 	emit("NOTE", st.info, note)
+	renderExpected(b, st, c, width)
 
 	if hidden > 0 {
 		fmt.Fprintln(b, st.dim(fmt.Sprintf("%d finding(s) suppressed by config (see --full)", hidden)))
@@ -174,6 +175,39 @@ func safetyText(f *model.Finding) string {
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, " ")
+}
+
+func renderExpected(b *strings.Builder, st styler, c *model.Context, width int) {
+	if len(c.ProviderExpected) == 0 {
+		return
+	}
+	name := c.Server.Provider
+	if name == "" {
+		name = "this provider"
+	}
+	fmt.Fprintln(b, st.dim(fmt.Sprintf("EXPECTED ON %s (%d)", name, len(c.ProviderExpected))))
+	for _, e := range c.ProviderExpected {
+		title := e.Title
+		if title == "" {
+			title = e.ID
+		}
+		lines := wrapText(title, width-4)
+		fmt.Fprintf(b, "%s %s\n", st.dim("●"), lines[0])
+		for _, l := range lines[1:] {
+			fmt.Fprintf(b, "  %s\n", l)
+		}
+		if e.Explanation != "" {
+			for _, l := range wrapText(e.Explanation, width-4) {
+				fmt.Fprintf(b, "  %s\n", st.dim(l))
+			}
+		}
+		if e.ConsoleHint != "" {
+			for _, l := range wrapText(e.ConsoleHint, width-4) {
+				fmt.Fprintf(b, "  %s\n", st.dim(l))
+			}
+		}
+	}
+	fmt.Fprintln(b)
 }
 
 // computeHealthScore is a coarse 0–100 grade: full marks minus a penalty per

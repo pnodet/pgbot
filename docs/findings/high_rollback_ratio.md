@@ -21,7 +21,7 @@ committed. pgbot computes `rollbackRatio = xact_rollback / (xact_commit +
 xact_rollback)` from the delta in `pg_stat_database` and fires when it is at least
 **`rollbackRatioWarn` = 0.10 (10%)**. To keep the ratio meaningful it is gated on
 volume: it fires only when the window saw enough transactions —
-`TPS × sampleSeconds >= rollbackMinTxns` where **`rollbackMinTxns` = 20** — because
+`TPS × sampleSeconds >= max(100, 20 × sampleSeconds)` — because
 2 rollbacks out of 4 reads as 50% and means nothing. Severity is `warn`, confidence
 `0.5`, and the impact score is capped low (`min(35, ratio×100)`): this is a signal
 worth confirming, not an outage.
@@ -99,11 +99,19 @@ expires = "2027-01-01"
   server log.
 - It measures over its **sample window** via counter deltas. A short window right
   after a stats reset, or an unusually quiet one, can make the number jumpy — which
-  is exactly why the `rollbackMinTxns` = 20 volume gate exists.
+  is exactly why the volume gate (`max(100, 20 × window_seconds)`) exists.
 - The counter is a **cluster/database-wide** aggregate: it can't attribute the
   rollbacks to a particular query or session. That is why the finding is
   `cluster`-scoped and its `[[ignore]]` has no `object` line — there is no durable
   object to suppress, so it is all-or-nothing, by design.
+
+## On Neon
+
+A just-woken compute often shows a high rollback ratio from platform probes
+(`pgbot`, `compute_ctl`) over a tiny transaction count. pgbot now requires
+`max(100, 20 × window_seconds)` transactions **and** a non-monitoring client
+backend; otherwise it suppresses or emits at confidence ≤ 0.2. Cold-start
+windows drop the finding entirely. Pass `--warm` for a meaningful sample.
 
 ## Related
 

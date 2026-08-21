@@ -1,0 +1,15 @@
+name: aurora
+assume_ssd: true
+settings_layer:
+  conf_file: false
+  alter_system: false
+  alter_db_role: true
+  restart: true
+overrides:
+  archiving_disabled:
+    verdict: reframe
+    severity: info
+    explanation: >-
+      archive_mode is off because PITR is provided by Aurora's backup window,
+      outside archive_command. Verify backtrack / PITR in the RDS console.
+    console_hint: Verify backup retention and backtrack in the Aurora console.

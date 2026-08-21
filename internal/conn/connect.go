@@ -216,16 +216,24 @@ func probe(ctx context.Context, cc *pgx.ConnConfig) (Capabilities, PoolerInfo, e
 		       -- than CALLING it: on every other server the call fails, which writes
 		       -- an ERROR to the server log and books a rollback in pg_stat_database
 		       -- on each pgbot run — the very counter pgbot reports.
-		       (SELECT count(*) FROM pg_proc WHERE proname = 'aurora_version') > 0`
+		       (SELECT count(*) FROM pg_proc WHERE proname = 'aurora_version') > 0,
+		       (SELECT count(*) FROM pg_settings WHERE name LIKE 'neon.%') > 0,
+		       (SELECT count(*) FROM pg_extension WHERE extname = 'neon') > 0,
+		       coalesce(current_setting('synchronous_standby_names', true), ''),
+		       (SELECT count(*) FROM pg_settings WHERE name = 'neon.prohibit_superuser_overrides') > 0,
+		       (SELECT count(*) FROM pg_extension WHERE extname IN ('pgsodium', 'supabase_vault')) > 0,
+		       (SELECT count(*) FROM pg_namespace WHERE nspname IN ('auth', 'storage')) >= 2`
 	err = c.QueryRow(ctx, q, mode...).Scan(&caps.VersionNum, &caps.VersionText, &caps.Database,
 		&caps.StartedAt, &caps.HasStatStatements, &caps.HasHypopg, &caps.HasPgMonitor,
-		&mk.HasRDS, &mk.HasCloudSQL, &mk.HasAzure, &caps.InRecovery, &mk.IsAurora)
+		&mk.HasRDS, &mk.HasCloudSQL, &mk.HasAzure, &caps.InRecovery, &mk.IsAurora,
+		&mk.HasNeonGUCs, &mk.HasNeonExt, &mk.SyncStandbyNames, &mk.HasProhibitOverrides,
+		&mk.HasSupabaseExt, &mk.HasSupabaseSchemas)
 	if err != nil {
 		return Capabilities{}, pooler, fmt.Errorf("probe capabilities: %w", err)
 	}
 	caps.RecoveryChecked = true // the probe scan succeeded, so InRecovery is trustworthy
 	mk.Host, mk.VersionText = cc.Host, caps.VersionText
-	caps.Provider = detectProvider(mk)
+	caps.Provider, caps.ProviderConfidence = detectProvider(mk)
 
 	// system_identifier makes the baseline fingerprint survive a restore/rename;
 	// it needs pg_monitor/superuser on some providers, so it's best-effort.

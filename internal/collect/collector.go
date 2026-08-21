@@ -98,6 +98,7 @@ var registry = []Collector{
 	ioCollector{},
 	replicationCollector{},
 	settingsCollector{},
+	neonCollector{},
 	limitsCollector{},
 	horizonCollector{},
 	sequencesCollector{},
@@ -122,14 +123,15 @@ func unavail(err error, fallback string) model.Section {
 // newContext seeds the server/window/findings shell that collectors fill in.
 func newContext(caps conn.Capabilities, tB time.Time, dt time.Duration) *model.Context {
 	srv := model.ServerInfo{
-		VersionNum:   caps.VersionNum,
-		VersionText:  caps.VersionText,
-		Database:     caps.Database,
-		Provider:     string(caps.Provider),
-		InRecovery:   caps.Standby(),
-		Extensions:   caps.Extensions,
-		Capabilities: caps.Satisfied(),
-		HasPgMonitor: caps.HasPgMonitor,
+		VersionNum:         caps.VersionNum,
+		VersionText:        caps.VersionText,
+		Database:           caps.Database,
+		Provider:           string(caps.Provider),
+		ProviderConfidence: caps.ProviderConfidence,
+		InRecovery:         caps.Standby(),
+		Extensions:         caps.Extensions,
+		Capabilities:       caps.Satisfied(),
+		HasPgMonitor:       caps.HasPgMonitor,
 	}
 	window := model.Window{SampleSeconds: round2(dt.Seconds())}
 	if !caps.StartedAt.IsZero() {

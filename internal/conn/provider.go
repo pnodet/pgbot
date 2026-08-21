@@ -22,32 +22,84 @@ const (
 
 // providerMarkers are the best-effort signals gathered during the probe.
 type providerMarkers struct {
-	Host        string
-	VersionText string
-	HasRDS      bool // a pg_settings row named rds.*
-	HasCloudSQL bool // cloudsql.*
-	HasAzure    bool // azure.*
-	IsAurora    bool // aurora_version() exists in pg_proc
+	Host                 string
+	VersionText          string
+	HasRDS               bool // a pg_settings row named rds.*
+	HasCloudSQL          bool // cloudsql.*
+	HasAzure             bool // azure.*
+	IsAurora             bool // aurora_version() exists in pg_proc
+	HasNeonGUCs          bool // neon.* settings present
+	HasNeonExt           bool // pg_extension contains neon
+	SyncStandbyNames     string
+	HasProhibitOverrides bool // neon.prohibit_superuser_overrides exists
+	HasSupabaseExt       bool // pgsodium or supabase_vault
+	HasSupabaseSchemas   bool // auth + storage schemas
 }
 
-func detectProvider(m providerMarkers) Provider {
+func detectProvider(m providerMarkers) (Provider, float64) {
 	h := strings.ToLower(m.Host)
 	vt := strings.ToLower(m.VersionText)
+
 	switch {
-	case strings.Contains(h, "supabase"):
-		return ProviderSupabase
-	case strings.Contains(h, "neon.tech"):
-		return ProviderNeon
+	case strings.Contains(h, "supabase") || m.HasSupabaseExt || m.HasSupabaseSchemas:
+		conf := 0.6
+		if strings.Contains(h, "supabase") {
+			conf = 0.8
+		}
+		if m.HasSupabaseExt || m.HasSupabaseSchemas {
+			conf = 1.0
+		}
+		return ProviderSupabase, conf
+	case m.HasNeonGUCs || strings.Contains(h, "neon.tech"):
+		return ProviderNeon, neonConfidence(m, h)
 	case strings.Contains(h, "postgres.database.azure.com") || m.HasAzure:
-		return ProviderAzure
+		conf := 0.8
+		if m.HasAzure && strings.Contains(h, "postgres.database.azure.com") {
+			conf = 1.0
+		} else if m.HasAzure {
+			conf = 1.0
+		}
+		return ProviderAzure, conf
 	case m.IsAurora || strings.Contains(vt, "aurora"):
-		return ProviderAurora
+		conf := 0.8
+		if m.IsAurora && m.HasRDS {
+			conf = 1.0
+		}
+		return ProviderAurora, conf
 	case strings.Contains(h, "rds.amazonaws.com") || m.HasRDS:
-		return ProviderRDS
+		conf := 0.8
+		if strings.Contains(h, "rds.amazonaws.com") && m.HasRDS {
+			conf = 1.0
+		}
+		return ProviderRDS, conf
 	case m.HasCloudSQL:
-		return ProviderCloudSQL
+		return ProviderCloudSQL, 1.0
 	}
-	return ProviderUnknown
+	return ProviderUnknown, 0
+}
+
+func neonConfidence(m providerMarkers, host string) float64 {
+	confirmations := 0
+	if strings.EqualFold(strings.TrimSpace(m.SyncStandbyNames), "walproposer") {
+		confirmations++
+	}
+	if m.HasNeonExt {
+		confirmations++
+	}
+	if m.HasProhibitOverrides {
+		confirmations++
+	}
+	// Primary is neon.* GUCs; host neon.tech is a fallback primary.
+	if m.HasNeonGUCs && confirmations > 0 {
+		return 1.0
+	}
+	if m.HasNeonGUCs {
+		return 0.8
+	}
+	if strings.Contains(host, "neon.tech") && confirmations > 0 {
+		return 1.0
+	}
+	return 0.6
 }
 
 // PgssInstructions returns the copy-pasteable steps to enable

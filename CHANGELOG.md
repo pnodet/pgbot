@@ -3,11 +3,26 @@
 All notable changes to pgbot are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims for
 [Semantic Versioning](https://semver.org/). The `--json` contract is versioned
-separately by `model.SchemaVersion` (currently 1.2.0).
+separately by `model.SchemaVersion` (currently 1.3.0).
 
 ## [Unreleased]
 
 ### Added
+- **Provider-aware analysis (Neon first).** Embedded YAML profiles classify
+  findings as keep / expected / reframe. Stock Neon no longer reports
+  `fsync_off`, `full_page_writes_off`, `ignore_checksum_failure_on`, or
+  `checksums_disabled` as false criticals — they move to `provider_expected`.
+  `sync_rep_degraded` treats an active `wal_proposer_slot` as satisfying
+  `walproposer`. Schema **1.3.0** (additive): `provider_expected`, `cold_start`,
+  `neon`, `server.provider_confidence`, `activity.by_app`, `settings.sources`.
+- **`--warm[=45s]`** holds the connection before sampling so a scale-to-zero
+  wake is not the sample window. Cold-start snapshots suppress sampled findings
+  and print a banner.
+- **Neon-positive findings:** `lfc_hit_low`, `cluster_size_high`,
+  `compute_replaced`, `deprecated_extension`, plus `settings_not_durable` for
+  session-scoped GUCs on AlterDBRole-only providers.
+- **GUC remediations** pick the highest available settings layer
+  (`ALTER DATABASE` on Neon).
 - **`uses: pgrundev/pgbot@v1` now actually resolves.** The composite GitHub
   Action moved from `.github/actions/pgbot/` to the repository root — the
   location the `owner/repo@tag` syntax (and the Marketplace) requires — and a
@@ -25,6 +40,16 @@ separately by `model.SchemaVersion` (currently 1.2.0).
   monitoring role and checks the prerequisites (pg_monitor critical,
   pg_stat_statements warn with the provider fix, standby per-node-counter
   note), exiting non-zero when the critical one is missing.
+
+### Fixed
+- **Collector int4 overflow on long-lived clusters.** `age(xid)` / `mxid_age()`
+  return `int4`; wrapping them in `::bigint` did not prevent evaluation.
+  Horizon and wraparound SQL now use xid8 subtraction (`pg_current_xact_id() -
+  xid::xid8`) and widen remaining integer casts. The wait sampler keeps the
+  first poll error (redacted) on `WaitProfile.Reason` instead of a generic
+  "all N polls errored".
+- **`high_rollback_ratio`** no longer fires on Neon probe noise: volume floor
+  is `max(100, 20 × window_seconds)` plus a non-monitoring-client workload gate.
 
 ## [0.4.1] - 2026-08-19
 
