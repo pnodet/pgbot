@@ -157,15 +157,16 @@ func splitStatements(block string) []string {
 	return out
 }
 
-// tolerated reports whether an error is the known pg_stat_bgwriter column move
-// (columns relocated to pg_stat_checkpointer in PG17) rather than a real defect.
+// tolerated reports whether an error is a known absence rather than a real defect:
+// the pg_stat_bgwriter columns relocated to pg_stat_checkpointer in PG17, or the
+// neon extension's view, which only a Neon compute has.
 func tolerated(stmt string, err error) bool {
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) {
 		return false
 	}
 	undefined := pg.Code == "42P01" || pg.Code == "42703" // undefined_table / undefined_column
-	return undefined && strings.Contains(stmt, "pg_stat_bgwriter")
+	return undefined && (strings.Contains(stmt, "pg_stat_bgwriter") || strings.Contains(stmt, "neon_stat_file_cache"))
 }
 
 func firstLine(s string) string {

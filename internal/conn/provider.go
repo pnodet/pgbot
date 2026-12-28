@@ -41,15 +41,11 @@ func detectProvider(m providerMarkers) (Provider, float64) {
 	vt := strings.ToLower(m.VersionText)
 
 	switch {
-	case strings.Contains(h, "supabase") || m.HasSupabaseExt || m.HasSupabaseSchemas:
-		conf := 0.6
-		if strings.Contains(h, "supabase") {
-			conf = 0.8
-		}
+	case strings.Contains(h, "supabase"):
 		if m.HasSupabaseExt || m.HasSupabaseSchemas {
-			conf = 1.0
+			return ProviderSupabase, 1.0
 		}
-		return ProviderSupabase, conf
+		return ProviderSupabase, 0.8
 	case m.HasNeonGUCs || strings.Contains(h, "neon.tech"):
 		return ProviderNeon, neonConfidence(m, h)
 	case strings.Contains(h, "postgres.database.azure.com") || m.HasAzure:
@@ -74,6 +70,10 @@ func detectProvider(m providerMarkers) (Provider, float64) {
 		return ProviderRDS, conf
 	case m.HasCloudSQL:
 		return ProviderCloudSQL, 1.0
+	// Last, and only together: auth/storage are ordinary schema names and
+	// pgsodium is a public extension, so neither identifies Supabase alone.
+	case m.HasSupabaseExt && m.HasSupabaseSchemas:
+		return ProviderSupabase, 0.8
 	}
 	return ProviderUnknown, 0
 }

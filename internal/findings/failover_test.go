@@ -80,3 +80,16 @@ func TestReplicaLagTime_gatedOnWAL(t *testing.T) {
 		t.Error("no WAL flow must NOT report lag (stale interval)")
 	}
 }
+
+func TestSyncRepDegraded_proposerSlotUnread(t *testing.T) {
+	c := &model.Context{
+		Server: model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0},
+		Settings: &model.Settings{Params: map[string]string{
+			"synchronous_standby_names": "walproposer", "synchronous_commit": "on",
+		}},
+		Replication: &model.Replication{}, // the slot query failed or was denied
+	}
+	if f := has(Compute(c), "sync_rep_degraded"); f != nil {
+		t.Errorf("an unread slot list is not an outage, got %+v", f)
+	}
+}

@@ -49,24 +49,29 @@ separately by `model.SchemaVersion` (currently 1.3.0).
   note), exiting non-zero when the critical one is missing.
 
 ### Fixed
-- **Collector int4 overflow on long-lived clusters.** `age(xid)` / `mxid_age()`
-  return `int4` (SQLSTATE 22003). `xid::xid8` is not a valid cast on some PG17
-  builds including Neon (SQLSTATE 42846). Horizon and wraparound SQL now compute
-  unsigned 32-bit xid distance via text (`pg_current_xact_id()::text::bigint`)
-  and read `next_multixact_id` from `pg_control_checkpoint`. The wait sampler
-  keeps the first poll error (redacted) on `WaitProfile.Reason`.
-- **Cold-start uses the stats-reset window**, not only postmaster uptime. A 7s
+- **"integer out of range" behind connection proxies.** pgbot inlines its own
+  backend PIDs to leave itself out of `pg_stat_activity` reads, and cast them to
+  `int[]`. The protocol's PID is unsigned 32-bit, so a proxy that sends one above
+  2,147,483,647 made the activity, limits, horizon and wait sections fail with
+  SQLSTATE 22003. The list is now `bigint[]`. The wait sampler also keeps its
+  first poll error (redacted) on `WaitProfile.Reason`.
+- **Cold-start uses the stats-reset window**, not only postmaster uptime, on scale-to-zero
+  providers. A 7s
   Neon wake (header `"7s window"`) suppressed sampled findings including
   `high_rollback_ratio` from compute boot (`ALTER EXTENSION neon UPDATE`).
-- **Wait sampler fail-fast.** After 3 identical poll errors the ASH window
-  stops instead of 45–50 round trips. `query_id` is selected as text (unsigned
-  64-bit ids overflow `::bigint`). Activity falls back to a counts-only query
-  when timestamp extracts overflow. `archive_command = '(disabled)'` is not a
+- **Wait sampler fail-fast.** After 3 identical server errors the ASH window
+  stops (timeouts keep sampling) instead of 45–50 round trips. `query_id` is selected as text (unsigned
+  64-bit ids overflow `::bigint`). `archive_command = '(disabled)'` is not a
   command. pgss top is aggregated by `queryid`.
-- **`high_rollback_ratio`** no longer fires on Neon probe noise: volume floor
-  is `max(100, 20 × window_seconds)` plus a non-monitoring-client workload gate.
-- **`high_rollback_ratio`** no longer fires on Neon probe noise: volume floor
-  is `max(100, 20 × window_seconds)` plus a non-monitoring-client workload gate.
+- **`high_rollback_ratio`** no longer fires on probe noise: it needs at least 100
+  transactions in the window and a connected non-monitoring client.
+- **`pgbot diff` across a statistics reset** keeps the gauge changes (size,
+  connections, replication) instead of reporting that nothing changed. A restart
+  that only cost `pg_stat_statements` is reported separately, in the new
+  `query_stats_reset` JSON field.
+- **A crash restart counts as a statistics reset.** Recovery discards the counters
+  and leaves `stats_reset` NULL; pgbot now keeps table deltas across a restart
+  only when the counters show they survived it.
 
 ## [0.4.1] - 2026-08-19
 

@@ -20,6 +20,10 @@ func TestDetectProvider(t *testing.T) {
 		{"cloudsql by setting", providerMarkers{Host: "127.0.0.1", HasCloudSQL: true}, ProviderCloudSQL},
 		{"self-hosted", providerMarkers{Host: "127.0.0.1"}, ProviderUnknown},
 		{"neon by GUC + walproposer", providerMarkers{HasNeonGUCs: true, SyncStandbyNames: "walproposer"}, ProviderNeon},
+		{"neon with auth+storage schemas", providerMarkers{HasNeonGUCs: true, HasSupabaseSchemas: true, HasSupabaseExt: true}, ProviderNeon},
+		{"auth+storage schemas alone", providerMarkers{Host: "127.0.0.1", HasSupabaseSchemas: true}, ProviderUnknown},
+		{"pgsodium alone", providerMarkers{Host: "127.0.0.1", HasSupabaseExt: true}, ProviderUnknown},
+		{"supabase behind an IP", providerMarkers{Host: "10.0.0.5", HasSupabaseExt: true, HasSupabaseSchemas: true}, ProviderSupabase},
 		{"neon host only", providerMarkers{Host: "ep-x.neon.tech"}, ProviderNeon},
 	}
 	for _, c := range cases {

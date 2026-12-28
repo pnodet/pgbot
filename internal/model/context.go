@@ -604,10 +604,8 @@ type NeonStatus struct {
 	Section
 	ComputeID            string   `json:"compute_id,omitempty"`
 	MaxClusterBytes      int64    `json:"max_cluster_bytes,omitempty"`
-	DBSizeBytes          int64    `json:"db_size_bytes,omitempty"`
+	ClusterSizeBytes     int64    `json:"cluster_size_bytes,omitempty"` // every database, not just the connected one
 	LFCHitRatio          *float64 `json:"lfc_hit_ratio,omitempty"`
-	GetpageP50Ms         *float64 `json:"getpage_p50_ms,omitempty"`
-	GetpageP99Ms         *float64 `json:"getpage_p99_ms,omitempty"`
 	DeprecatedExtensions []string `json:"deprecated_extensions,omitempty"`
 	PriorComputeIDs      []string `json:"-"`
 	HistorySnapshots     int      `json:"-"` // this run + stored recents used for compute_replaced

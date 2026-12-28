@@ -38,6 +38,9 @@ Rules you must follow:
   "replication makes these per-node counts unreliable" means "verify on the replicas first" and
   is load-bearing. Never recommend a destructive action (dropping an index) without its caveat.
 - A finding with confidence below 0.5 is a possibility — say "possibly" or "may", not a fact.
+- If "cold_start" is true, the sample covers the database waking up: say so, and draw no
+  conclusion about its normal load. Items in "provider_expected" are normal on this provider,
+  not problems.
 - Never recommend anything that EXECUTES a user's query to diagnose it (e.g. running it under
   timing); suggest only safe, non-executing steps.
 - Be brief: short lines, a blank line between blocks. If the database is healthy, say so in one
@@ -47,16 +50,19 @@ Rules you must follow:
 // is already PII-free by construction (normalized query text, no literal values),
 // but we send a focused view so the model reasons about signals, not noise.
 type explainPayload struct {
-	Database     string          `json:"database"`
-	Version      string          `json:"version"`
-	ViaPooler    bool            `json:"via_pooler,omitempty"`
-	WindowAgeSec *int64          `json:"window_age_seconds,omitempty"`
-	ColdWindow   bool            `json:"cold_window,omitempty"`
-	Suppressed   string          `json:"delta_suppressed_reason,omitempty"`
-	Findings     []model.Finding `json:"findings"`
-	Waits        *waitSummary    `json:"wait_profile,omitempty"`
-	Events       []eventSummary  `json:"recent_events,omitempty"`
-	Deltas       *model.Deltas   `json:"changes_since_baseline,omitempty"` // temporal deltas — grounds causal claims
+	Database     string                  `json:"database"`
+	Version      string                  `json:"version"`
+	ViaPooler    bool                    `json:"via_pooler,omitempty"`
+	WindowAgeSec *int64                  `json:"window_age_seconds,omitempty"`
+	ColdWindow   bool                    `json:"cold_window,omitempty"`
+	Suppressed   string                  `json:"delta_suppressed_reason,omitempty"`
+	ColdStart    bool                    `json:"cold_start,omitempty"`
+	ColdReason   string                  `json:"cold_start_reason,omitempty"`
+	Expected     []model.ExpectedFinding `json:"provider_expected,omitempty"`
+	Findings     []model.Finding         `json:"findings"`
+	Waits        *waitSummary            `json:"wait_profile,omitempty"`
+	Events       []eventSummary          `json:"recent_events,omitempty"`
+	Deltas       *model.Deltas           `json:"changes_since_baseline,omitempty"` // temporal deltas — grounds causal claims
 }
 
 type waitSummary struct {
@@ -80,12 +86,16 @@ func payloadJSON(c *model.Context) string {
 		ViaPooler:  c.Server.ViaPooler,
 		ColdWindow: c.Window.ColdWindow(),
 		Suppressed: c.DeltaSuppressedReason,
+		ColdStart:  c.ColdStart,
+		ColdReason: c.ColdStartReason,
+		Expected:   c.ProviderExpected,
 		Findings:   c.Findings,
 	}
 	if c.Window.WindowAgeSeconds != nil {
 		p.WindowAgeSec = c.Window.WindowAgeSeconds
 	}
-	if w := c.WaitProfile; w != nil && w.Available && w.Samples > 0 {
+	// On a cold start the waits describe the boot sequence, not the workload.
+	if w := c.WaitProfile; !c.ColdStart && w != nil && w.Available && w.Samples > 0 {
 		ws := &waitSummary{Samples: w.Samples}
 		ws.Buckets = topBuckets(w.Buckets, 5)
 		ws.ByQuery = topQueries(w.ByQuery, 3)

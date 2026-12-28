@@ -119,7 +119,7 @@ func pgbotTools() []mcp.Tool {
 			Name: "compare_to_baseline",
 			Description: "Diff a database's latest baseline snapshot against the one nearest `since_seconds` " +
 				"ago, from the local store (no connection). Reports the interval it ACTUALLY compared " +
-				"(actual_seconds) and flags a stats reset (stats_reset_between) or pg_stat_statements " +
+				"(actual_seconds) and flags a stats reset (stats_reset_between, query_stats_reset) or pg_stat_statements " +
 				"eviction (pgss_evicted) that makes specific deltas untrustworthy — carry these caveats.",
 			InputSchema: map[string]any{
 				"type": "object",

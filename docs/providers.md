@@ -97,7 +97,7 @@ in tests.
   are **expected** — they land in `provider_expected`, not as criticals. Tune
   GUCs with `ALTER DATABASE … SET`, not `postgresql.conf` / `ALTER SYSTEM`.
   Neon-positive signals: LFC hit ratio (`lfc_hit_low`), cluster size vs
-  `neon.max_cluster_size` (8 KiB pages), compute replacement cadence, and
+  `neon.max_cluster_size`, compute replacement cadence, and
   deprecated extensions.
 
 ---

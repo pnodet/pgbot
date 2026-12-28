@@ -99,7 +99,7 @@ func compareToBaselineTool(_ context.Context, args json.RawMessage) (string, err
 		return "", err
 	}
 	out := diffJSON(r)
-	out["note"] = "compared the interval actually available (actual_seconds), not necessarily the one requested; if stats_reset_between is set the cumulative deltas are meaningless, and if pgss_evicted the query-level deltas are incomplete — carry these caveats."
+	out["note"] = "compared the interval actually available (actual_seconds), not necessarily the one requested; if stats_reset_between is set the counters could not be compared and only gauge changes are listed, if query_stats_reset is set only query-level changes are missing, and if pgss_evicted the query-level deltas are incomplete — carry these caveats."
 	return marshal(out)
 }
 

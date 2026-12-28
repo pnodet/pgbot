@@ -56,12 +56,12 @@ func neonFindings(c *model.Context, add func(model.Finding)) {
 			Title:       fmt.Sprintf("Local File Cache hit ratio %.1f%% — working set misses Neon cache", *n.LFCHitRatio*100),
 			Detail:      "This is Neon's Local File Cache, not shared_buffers. A low LFC hit ratio means getpage traffic to the pageserver; raising compute size (more RAM for LFC) is the lever, not shared_buffers.",
 			Remediation: "Increase compute size so more of the working set fits in LFC, or reduce the working set. Do not raise shared_buffers — it is not the cache that matters here.",
-			Impact:      impact(model.DimLatency, 55, fmt.Sprintf("LFC hit %.1f%%", *n.LFCHitRatio*100), "neon.neon_perf_counters LFC hit ratio"),
+			Impact:      impact(model.DimLatency, 55, fmt.Sprintf("LFC hit %.1f%%", *n.LFCHitRatio*100), "neon_stat_file_cache hits/(hits+misses)"),
 			Confidence:  0.7,
 		})
 	}
-	if n.MaxClusterBytes > 0 && n.DBSizeBytes > 0 {
-		frac := float64(n.DBSizeBytes) / float64(n.MaxClusterBytes)
+	if n.MaxClusterBytes > 0 && n.ClusterSizeBytes > 0 {
+		frac := float64(n.ClusterSizeBytes) / float64(n.MaxClusterBytes)
 		if frac >= clusterSizeWarnFrac {
 			sev := model.SeverityWarn
 			if frac >= clusterSizeCritFrac {
@@ -70,10 +70,10 @@ func neonFindings(c *model.Context, add func(model.Finding)) {
 			add(model.Finding{
 				ID: "cluster_size_high", Severity: sev,
 				Title:       fmt.Sprintf("Project size is %.0f%% of neon.max_cluster_size", frac*100),
-				Detail:      "neon.max_cluster_size is in 8 KiB pages. Writes start failing when the project reaches the limit; this is branch/project storage, not compute RAM.",
-				Evidence:    []string{fmt.Sprintf("%s used of %s limit", humanBytes(n.DBSizeBytes), humanBytes(n.MaxClusterBytes))},
+				Detail:      "Writes start failing when the project reaches the limit; this is branch/project storage, not compute RAM.",
+				Evidence:    []string{fmt.Sprintf("%s used of %s limit", humanBytes(n.ClusterSizeBytes), humanBytes(n.MaxClusterBytes))},
 				Remediation: "Drop unused branches, vacuum/truncate bloat, or raise the project's size limit in the Neon console.",
-				Impact:      impact(model.DimStorage, frac*80, fmt.Sprintf("%.0f%% of cluster size", frac*100), "pg_database_size vs neon.max_cluster_size (8 KiB pages)"),
+				Impact:      impact(model.DimStorage, frac*80, fmt.Sprintf("%.0f%% of cluster size", frac*100), "sum of pg_database_size vs neon.max_cluster_size"),
 				Confidence:  0.85,
 			})
 		}

@@ -1,11 +1,13 @@
 package collect
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pgrundev/pgbot/internal/conn"
 )
 
@@ -152,7 +154,7 @@ func TestFailPoll_stopsAfterIdenticalErrors(t *testing.T) {
 	consecutive := 0
 	var lastKey string
 	stop := false
-	err := errors.New("ERROR: integer out of range (SQLSTATE 22003)")
+	err := &pgconn.PgError{Code: "22003"}
 	for i := 0; i < 5; i++ {
 		failPoll(&res, err, &consecutive, &lastKey, &stop)
 		if stop {
@@ -164,5 +166,16 @@ func TestFailPoll_stopsAfterIdenticalErrors(t *testing.T) {
 	}
 	if res.failures != ashFailFast {
 		t.Errorf("should stop at %d failures, got %d", ashFailFast, res.failures)
+	}
+}
+
+func TestFailPoll_timeoutsKeepSampling(t *testing.T) {
+	res := ashResult{}
+	consecutive, lastKey, stop := 0, "", false
+	for i := 0; i < 10; i++ {
+		failPoll(&res, context.DeadlineExceeded, &consecutive, &lastKey, &stop)
+	}
+	if stop || res.failures != 10 {
+		t.Fatalf("timeouts must not end the window: stop=%v failures=%d", stop, res.failures)
 	}
 }

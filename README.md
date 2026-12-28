@@ -921,8 +921,8 @@ skip). Without that wait, uptime is seconds and rates describe pgbot.
 pgbot detects this and **degrades rather than lies**:
 
 - If the statistics were reset since the last run, the entire `deltas` section
-  is suppressed with a reason. A postmaster restart alone (Neon compute replace)
-  keeps table-stat deltas — pgstat persists — and only drops `pg_stat_statements`
+  is suppressed with a reason. A restart that preserved the statistics (a Neon
+  compute replace, a clean shutdown) keeps table-stat deltas and only drops `pg_stat_statements`
   diffs (`query.new` / `query.mean_ms`).
 - On a **cold start** (`uptime < 60s` or postmaster started during the sample
   window), sampled findings (`high_rollback_ratio`, cache-hit, wait events) are

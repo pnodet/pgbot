@@ -16,9 +16,8 @@ related: []
 
 ## What pgbot observed
 
-`pg_database_size(current_database())` is at least 80% of `neon.max_cluster_size`.
-pgbot treats `neon.max_cluster_size` as **8 KiB pages** (16777216 → 128 GiB).
-Critical at 95%.
+The databases on this compute add up to at least 80% of `neon.max_cluster_size`
+(a setting in MB; `-1` means no limit). Critical at 95%.
 
 ## Why it matters
 
@@ -28,8 +27,9 @@ branch/project size, not compute RAM.
 ## How to verify it yourself
 
 ```sql
-SELECT pg_size_pretty(pg_database_size(current_database())) AS db_size,
-       current_setting('neon.max_cluster_size') AS max_cluster_pages;
+SELECT pg_size_pretty(sum(pg_database_size(oid))) AS total_size,
+       current_setting('neon.max_cluster_size', true) AS max_cluster_size
+FROM pg_database;
 ```
 
 ## How to fix it
@@ -51,8 +51,8 @@ expires = "2027-01-01"
 
 ## What pgbot cannot see
 
-Other branches in the same Neon project — it sizes the connected database only.
-The 8 KiB page assumption is documented next to the conversion.
+Other branches in the same Neon project. Databases the role can neither connect to
+nor size through `pg_read_all_stats` are left out of the total.
 
 ## Related
 

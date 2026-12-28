@@ -27,7 +27,7 @@ const (
 	preparedXactWarnSec   = 300   // a prepared (2PC) transaction open > 5 min is likely abandoned
 	preparedXactCritSec   = 3600  // > 1h — it never times out; blocks vacuum until resolved
 	rollbackRatioWarn     = 0.10  // >10% of transactions rolling back
-	rollbackMinTxnsFloor  = 100   // volume gate: max(100, 20 × window_seconds)
+	rollbackMinTxns       = 100   // fewer transactions than this in the window and the ratio is noise
 	staleStatsWarnDays    = 30    // rates computed over a very old window are near-meaningless
 	seqScanTableMinRows   = 50000 // only flag seq-scan-heavy on tables big enough to matter
 	partitionSeqScanMin   = 1000  // aggregate seq scans across a partitioned table's partitions
@@ -1010,7 +1010,7 @@ func lowCacheHit(c *model.Context, add func(model.Finding)) {
 	}
 	// A ratio over a few hundred blocks is noise, not a signal — a few cold reads
 	// swing it by tens of points between runs (the same reasoning as
-	// rollbackMinTxnsFloor for high_rollback_ratio). PR#1.
+	// rollbackMinTxns for high_rollback_ratio). PR#1.
 	if !c.Health.CacheHitUsable() {
 		return
 	}
@@ -1416,7 +1416,7 @@ func failoverReadiness(c *model.Context, add func(model.Finding), tun Tunables) 
 	if required > 0 && (sc == "on" || sc == "remote_write" || sc == "remote_apply") {
 		p := providers.For(c.Server.Provider)
 		if p.IsProposer(names) {
-			if !proposerSlotActive(c, p) {
+			if proposerSlotDown(c, p) {
 				add(model.Finding{
 					ID: "sync_rep_degraded", Severity: model.SeverityCritical,
 					Title:       "Synchronous replication degraded — walproposer slot inactive",
@@ -1547,7 +1547,10 @@ func leadingInt(s string) int {
 	return 0
 }
 
-func proposerSlotActive(c *model.Context, p *providers.Profile) bool {
+// proposerSlotDown reports a proposer slot that was read and is inactive. A
+// missing slot proves nothing: the slot query is best-effort and its failure
+// leaves the list empty.
+func proposerSlotDown(c *model.Context, p *providers.Profile) bool {
 	if c.Replication == nil {
 		return false
 	}
@@ -1557,15 +1560,17 @@ func proposerSlotActive(c *model.Context, p *providers.Profile) bool {
 		want[n] = struct{}{}
 		want[n+"_slot"] = struct{}{}
 	}
+	down := false
 	for _, s := range c.Replication.Slots {
-		if !s.Active {
+		if _, ok := want[strings.ToLower(s.Name)]; !ok {
 			continue
 		}
-		if _, ok := want[strings.ToLower(s.Name)]; ok {
-			return true
+		if s.Active {
+			return false
 		}
+		down = true
 	}
-	return false
+	return down
 }
 
 // replicaDisconnected returns the name of a standby that was in the baseline but
@@ -2201,24 +2206,23 @@ func highRollbacks(c *model.Context, add func(model.Finding)) {
 	if c.Health.TPS == nil {
 		return
 	}
-	txns := *c.Health.TPS * window
-	floor := math.Max(rollbackMinTxnsFloor, 20*window)
-	if txns < floor {
+	if *c.Health.TPS*window < rollbackMinTxns {
 		return
 	}
 	p := providers.For(c.Server.Provider)
-	conf := 0.5
+	sev, conf := model.SeverityWarn, 0.5
 	var caveats []string
 	switch {
-	case c.Activity == nil || c.Activity.Exactness == model.ExactnessUnavailable:
-		conf = 0.2
-		caveats = append(caveats, "activity section unavailable — cannot tell application backends from platform probes")
+	case c.Activity == nil || c.Activity.Exactness == model.ExactnessUnavailable ||
+		// Clients are connected but the best-effort per-app breakdown was not read.
+		(c.Activity.Total > 0 && len(c.Activity.ByApp) == 0 && len(c.Activity.Connections) == 0):
+		sev, conf = model.SeverityInfo, 0.2
+		caveats = append(caveats, "connected applications could not be read — cannot tell application backends from platform probes")
 	case !hasNonMonitoringClients(c, p):
-		conf = 0.2
-		caveats = append(caveats, "only platform/monitoring backends were connected during the window — rollbacks are almost certainly probe artifacts")
+		return // only platform/monitoring backends connected: probe artifacts
 	}
 	add(model.Finding{
-		ID: "high_rollback_ratio", Severity: model.SeverityWarn,
+		ID: "high_rollback_ratio", Severity: sev,
 		Title:   fmt.Sprintf("Rollback ratio %.1f%% over the sample window", *c.Health.RollbackRatio*100),
 		Detail:  "A high share of transactions are rolling back. Often application error handling or failed constraint checks; worth confirming it's intended.",
 		Caveats: caveats,

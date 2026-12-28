@@ -2,8 +2,6 @@ package collect
 
 import (
 	"context"
-	"encoding/json"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,134 +22,77 @@ func (neonCollector) Available(caps conn.Capabilities) bool {
 
 type neonRow struct {
 	ComputeID  string `db:"compute_id"`
-	MaxCluster string `db:"max_cluster"`
+	MaxCluster int64  `db:"max_cluster"`
 	Deprecated string `db:"deprecated"`
-	DBSize     int64  `db:"db_size"`
-	LFCJSON    string `db:"lfc_json"`
+	Size       int64  `db:"size"`
 }
 
-func (neonCollector) Sample(ctx context.Context, t *conn.Target, _ conn.Capabilities) (any, error) {
-	row, err := queryOne[neonRow](ctx, t, `
-		SELECT coalesce(current_setting('neon.compute_id', true), '') AS compute_id,
-		       coalesce(current_setting('neon.max_cluster_size', true), '0') AS max_cluster,
-		       coalesce(current_setting('neon.deprecated_extensions', true), '') AS deprecated,
-		       pg_database_size(current_database())::bigint AS db_size,
-		       '' AS lfc_json`)
+type lfcRow struct {
+	Hits   *int64 `db:"hits"`
+	Misses *int64 `db:"misses"`
+}
+
+type neonSample struct {
+	neonRow
+	LFC lfcRow
+}
+
+// The limit covers the whole cluster, so every database counts — not just the
+// connected one. pg_database_size() raises without CONNECT or
+// pg_read_all_stats, so databases this role can't size are skipped.
+// neon.max_cluster_size is GUC_UNIT_MB: current_setting() renders it with its
+// unit ("16TB") and pg_size_bytes() reads that back; -1 means no limit.
+const sqlNeon = `
+	SELECT coalesce(current_setting('neon.compute_id', true), '') AS compute_id,
+	       coalesce(pg_size_bytes(nullif(current_setting('neon.max_cluster_size', true), '')), 0) AS max_cluster,
+	       coalesce(current_setting('neon.deprecated_extensions', true), '') AS deprecated,
+	       (SELECT coalesce(sum(CASE WHEN pg_has_role('pg_read_all_stats', 'USAGE')
+	                                   OR has_database_privilege(oid, 'CONNECT')
+	                                 THEN pg_database_size(oid) END), 0)
+	          FROM pg_database)::bigint AS size`
+
+func (neonCollector) Sample(ctx context.Context, t *conn.Target, caps conn.Capabilities) (any, error) {
+	row, err := queryOne[neonRow](ctx, t, sqlNeon)
 	if err != nil {
 		return nil, err
 	}
-	// Best-effort LFC: the live relation shape varies; jsonb is schema-flexible.
-	if raw, lerr := scalar[string](ctx, t, `
-		SELECT coalesce((SELECT jsonb_agg(to_jsonb(c)) FROM neon.neon_perf_counters c)::text, '')`); lerr == nil {
-		row.LFCJSON = raw
+	out := neonSample{neonRow: row}
+	// Best-effort: the view exists only where the neon extension is installed.
+	// neon_perf_counters won't do — it has file_cache_hits_total but no misses.
+	if caps.ExtensionSchema("neon") != "" {
+		out.LFC, _ = queryOne[lfcRow](ctx, t, `SELECT file_cache_hits AS hits, file_cache_misses AS misses FROM `+
+			caps.ExtObject("neon", "neon_stat_file_cache"))
 	}
-	return row, nil
+	return out, nil
 }
 
 func (neonCollector) Assemble(c *model.Context, _ conn.Capabilities, s sampled, _ time.Duration, _ Options) {
-	row, ok := s.A.(neonRow)
+	row, ok := s.A.(neonSample)
 	if s.Err != nil || !ok {
 		c.Neon = &model.NeonStatus{Section: unavail(s.Err, "neon metrics unavailable")}
 		return
 	}
 	n := &model.NeonStatus{
-		Section:     model.Section{Exactness: model.ExactnessScraped},
-		ComputeID:   row.ComputeID,
-		DBSizeBytes: row.DBSize,
+		Section:          model.Section{Exactness: model.ExactnessScraped},
+		ComputeID:        row.ComputeID,
+		ClusterSizeBytes: row.Size,
+		MaxClusterBytes:  max(row.MaxCluster, 0),
+		LFCHitRatio:      row.LFC.ratio(),
 	}
-	// neon.max_cluster_size is in 8 KiB pages (16777216 → 128 GiB). Documented
-	// assumption matching Neon's own conversion.
-	if pages, err := strconv.ParseInt(strings.TrimSpace(row.MaxCluster), 10, 64); err == nil && pages > 0 {
-		n.MaxClusterBytes = pages * 8192
-	}
-	if row.Deprecated != "" {
-		for _, e := range strings.Split(row.Deprecated, ",") {
-			e = strings.TrimSpace(e)
-			if e != "" {
-				n.DeprecatedExtensions = append(n.DeprecatedExtensions, e)
-			}
+	for _, e := range strings.Split(row.Deprecated, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			n.DeprecatedExtensions = append(n.DeprecatedExtensions, e)
 		}
 	}
-	parseLFC(n, row.LFCJSON)
 	c.Neon = n
 }
 
-func parseLFC(n *model.NeonStatus, raw string) {
-	if strings.TrimSpace(raw) == "" || raw == "null" {
-		return
+// ratio is nil unless both counters were read: a missing miss count must not
+// pass for a perfect cache.
+func (r lfcRow) ratio() *float64 {
+	if r.Hits == nil || r.Misses == nil || *r.Hits+*r.Misses <= 0 {
+		return nil
 	}
-	var rows []map[string]any
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		return
-	}
-	hits, misses := 0.0, 0.0
-	var p50, p99 *float64
-	for _, r := range rows {
-		keys := map[string]float64{}
-		for k, v := range r {
-			switch x := v.(type) {
-			case float64:
-				keys[strings.ToLower(k)] = x
-			case json.Number:
-				f, _ := x.Float64()
-				keys[strings.ToLower(k)] = f
-			case string:
-				f, err := strconv.ParseFloat(x, 64)
-				if err == nil {
-					keys[strings.ToLower(k)] = f
-				}
-			}
-		}
-		metric := firstString(r, "metric", "name", "counter")
-		ml := strings.ToLower(metric)
-		val := firstFloat(keys, "value", "val", "count")
-		switch {
-		case strings.Contains(ml, "lfc") && strings.Contains(ml, "hit") && !strings.Contains(ml, "ratio"):
-			hits += val
-		case strings.Contains(ml, "file_cache") && strings.Contains(ml, "hit"):
-			hits += val
-		case strings.Contains(ml, "lfc") && strings.Contains(ml, "miss"):
-			misses += val
-		case strings.Contains(ml, "file_cache") && strings.Contains(ml, "miss"):
-			misses += val
-		case strings.Contains(ml, "hit_ratio") || strings.Contains(ml, "lfc_hit"):
-			v := val
-			if v > 1 {
-				v = v / 100
-			}
-			n.LFCHitRatio = &v
-		case strings.Contains(ml, "getpage") && (strings.Contains(ml, "p50") || strings.Contains(ml, "50")):
-			v := val
-			p50 = &v
-		case strings.Contains(ml, "getpage") && (strings.Contains(ml, "p99") || strings.Contains(ml, "99")):
-			v := val
-			p99 = &v
-		}
-	}
-	if n.LFCHitRatio == nil && hits+misses > 0 {
-		r := hits / (hits + misses)
-		n.LFCHitRatio = &r
-	}
-	n.GetpageP50Ms = p50
-	n.GetpageP99Ms = p99
-}
-
-func firstString(m map[string]any, names ...string) string {
-	for _, n := range names {
-		if v, ok := m[n]; ok {
-			if s, ok := v.(string); ok {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-func firstFloat(m map[string]float64, names ...string) float64 {
-	for _, n := range names {
-		if v, ok := m[n]; ok {
-			return v
-		}
-	}
-	return 0
+	v := float64(*r.Hits) / float64(*r.Hits+*r.Misses)
+	return &v
 }

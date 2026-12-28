@@ -89,6 +89,8 @@ const ashPollBudget = time.Second
 
 // ashFailFast is how many consecutive identical poll errors abort the window.
 // A broken SELECT (22003 on every tick) otherwise burns 45–50 round trips.
+// Only server errors count: a run of client-side poll timeouts means an
+// overloaded server, which is exactly when the window must keep sampling.
 const ashFailFast = 3
 
 // sampleWaits polls active backends at hz for the window. Each poll is one round
@@ -163,8 +165,9 @@ func failPoll(res *ashResult, err error, consecutive *int, lastKey *string, stop
 		res.firstErr = err
 	}
 	key := conn.SQLState(err)
-	if key == "" {
-		key = err.Error()
+	if key == "" || key == "57014" { // timeout (client-side, or statement_timeout)
+		*consecutive, *lastKey = 0, ""
+		return
 	}
 	if key == *lastKey {
 		*consecutive++

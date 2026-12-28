@@ -53,7 +53,8 @@ type diffResult struct {
 	Baseline    *store.Snapshot
 	Current     *store.Snapshot
 	Deltas      *model.Deltas
-	ResetReason string
+	ResetReason string // cumulative statistics lost: only gauge deltas remain
+	QueryReason string // restart kept table stats but not pg_stat_statements
 	PgssEvicted bool
 	Requested   time.Duration
 	Actual      time.Duration
@@ -99,11 +100,11 @@ func resolveDiff(storePath, fpSpec string, since time.Duration) (*diffResult, er
 	// (the P0-1 collision) is structurally impossible here.
 	d := diff.Compute(current.Context, &diff.Baseline{CollectedAt: baseline.CollectedAt, Context: baseline.Context}, nil)
 	reason := diff.StatsResetBetween(baseline.Context, current.Context)
+	queryReason := diff.QueryDeltasUnreliable(baseline.Context, current.Context)
 	if reason != "" {
-		d = nil
-	} else if q := diff.QueryDeltasUnreliable(baseline.Context, current.Context); q != "" {
+		diff.DropCounterDeltas(d)
+	} else if queryReason != "" {
 		diff.DropQueryDeltas(d)
-		reason = q
 	}
 	return &diffResult{
 		Item:        item,
@@ -111,6 +112,7 @@ func resolveDiff(storePath, fpSpec string, since time.Duration) (*diffResult, er
 		Current:     current,
 		Deltas:      d,
 		ResetReason: reason,
+		QueryReason: queryReason,
 		PgssEvicted: pgssEvictedBetween(baseline.Context, current.Context),
 		Requested:   since,
 		Actual:      current.CollectedAt.Sub(baseline.CollectedAt),
@@ -129,7 +131,7 @@ func runDiff(f diffFlags) error {
 		Color: useColor(f.noColor), Database: r.Item.Database, Fingerprint: r.Item.Fingerprint,
 		BaselineAt: r.Baseline.CollectedAt, CurrentAt: r.Current.CollectedAt,
 		Requested: r.Requested, Actual: r.Actual,
-		ResetReason: r.ResetReason, PgssEvicted: r.PgssEvicted, Deltas: r.Deltas,
+		ResetReason: r.ResetReason, QueryReason: r.QueryReason, PgssEvicted: r.PgssEvicted, Deltas: r.Deltas,
 	})
 	return nil
 }
@@ -145,6 +147,7 @@ func diffJSON(r *diffResult) map[string]any {
 		"requested_seconds":   int64(r.Requested.Seconds()),
 		"actual_seconds":      int64(r.Actual.Seconds()),
 		"stats_reset_between": r.ResetReason,
+		"query_stats_reset":   r.QueryReason,
 		"pgss_evicted":        r.PgssEvicted,
 		"changes":             deltasOrEmpty(r.Deltas),
 	}

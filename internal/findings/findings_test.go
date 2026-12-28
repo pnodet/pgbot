@@ -23,7 +23,7 @@ func TestCompute_flagsRealIssues(t *testing.T) {
 	c := &model.Context{
 		Window:   model.Window{StatsWindowDays: ptr(120), SampleSeconds: 1},
 		Health:   &model.Health{CacheHitRatio: ptr(0.80), CacheBlocks: i64(50_000), RollbackRatio: ptr(0.15), TPS: ptr(200)}, // enough volume to trust the ratios
-		Activity: &model.Activity{IdleInTransaction: 2, LongestXactSec: 400},
+		Activity: &model.Activity{Total: 2, ByApp: map[string]int{"api": 2}, IdleInTransaction: 2, LongestXactSec: 400},
 		Locks:    &model.Locks{BlockedCount: 1, Chains: []model.BlockingRow{{BlockedPID: 42, WaitSeconds: 30}}},
 		Indexes: &model.Indexes{Unused: []model.IndexStat{
 			{Schema: "public", Table: "orders", Name: "big_idx", Bytes: 5 << 20},
@@ -413,10 +413,10 @@ func TestNeonClusterSizeAndLFC(t *testing.T) {
 	c := &model.Context{
 		Server: model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0},
 		Neon: &model.NeonStatus{
-			Section:         model.Section{Exactness: model.ExactnessScraped},
-			LFCHitRatio:     &hit,
-			DBSizeBytes:     125 << 30,
-			MaxClusterBytes: 128 << 30, // 97.7% → critical
+			Section:          model.Section{Exactness: model.ExactnessScraped},
+			LFCHitRatio:      &hit,
+			ClusterSizeBytes: 125 << 30,
+			MaxClusterBytes:  128 << 30, // 97.7% → critical
 		},
 	}
 	if has(Compute(c), "lfc_hit_low") == nil {
@@ -540,5 +540,21 @@ func TestLowCacheHit_needsBlockTraffic(t *testing.T) {
 	enough := &model.Context{Health: &model.Health{CacheHitRatio: ptr(0.40), CacheBlocks: i64(model.CacheHitMinBlocks)}}
 	if has(Compute(enough), "low_cache_hit") == nil {
 		t.Fatal("low_cache_hit must fire at the floor with a 40% ratio")
+	}
+}
+
+func TestHighRollbacks_floorIsATransactionCount(t *testing.T) {
+	mk := func(apps map[string]int) *model.Context {
+		return &model.Context{Window: model.Window{SampleSeconds: 60},
+			Health:   &model.Health{RollbackRatio: ptr(0.50), TPS: ptr(15)},
+			Activity: &model.Activity{ByApp: apps}}
+	}
+	if has(Compute(mk(map[string]int{"api": 4})), "high_rollback_ratio") == nil {
+		t.Error("900 transactions at 15 TPS is enough evidence")
+	}
+	neon := mk(map[string]int{"pgbot": 1, "compute_ctl": 1})
+	neon.Server = model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0}
+	if f := has(Compute(neon), "high_rollback_ratio"); f != nil {
+		t.Errorf("probe-only rollbacks must not reach the CI gate, got %+v", f)
 	}
 }

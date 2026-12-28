@@ -865,16 +865,10 @@
         "max_cluster_bytes": {
           "type": "integer"
         },
-        "db_size_bytes": {
+        "cluster_size_bytes": {
           "type": "integer"
         },
         "lfc_hit_ratio": {
-          "type": "number"
-        },
-        "getpage_p50_ms": {
-          "type": "number"
-        },
-        "getpage_p99_ms": {
           "type": "number"
         },
         "deprecated_extensions": {

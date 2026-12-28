@@ -16,8 +16,8 @@ related: [low_cache_hit]
 
 ## What pgbot observed
 
-Neon's Local File Cache hit ratio (from `neon.neon_perf_counters`, not
-`shared_buffers`) is below 90%. This is a different cache from Postgres's buffer
+Neon's Local File Cache hit ratio (from the `neon` extension's
+`neon_stat_file_cache` view, not `shared_buffers`) is below 90%. This is a different cache from Postgres's buffer
 pool.
 
 ## Why it matters
@@ -29,7 +29,7 @@ a smaller working set does.
 ## How to verify it yourself
 
 ```sql
-SELECT * FROM neon.neon_perf_counters;
+SELECT * FROM neon_stat_file_cache;  -- schema-qualify if neon is not on your search_path
 ```
 
 ## How to fix it
@@ -52,8 +52,9 @@ expires = "2027-01-01"
 
 ## What pgbot cannot see
 
-The live `neon.neon_perf_counters` relation shape varies; pgbot maps known
-counter names best-effort. It does not call the Neon HTTP API.
+Anything when the `neon` extension is not installed in the connected database: the
+view does not exist there, and pgbot reports no ratio. The counters are cumulative
+since the compute started. pgbot does not call the Neon HTTP API.
 
 ## Related
 

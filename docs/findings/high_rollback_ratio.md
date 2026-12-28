@@ -21,7 +21,7 @@ committed. pgbot computes `rollbackRatio = xact_rollback / (xact_commit +
 xact_rollback)` from the delta in `pg_stat_database` and fires when it is at least
 **`rollbackRatioWarn` = 0.10 (10%)**. To keep the ratio meaningful it is gated on
 volume: it fires only when the window saw enough transactions —
-`TPS × sampleSeconds >= max(100, 20 × sampleSeconds)` — because
+`TPS × sampleSeconds >= 100` — because
 2 rollbacks out of 4 reads as 50% and means nothing. Severity is `warn`, confidence
 `0.5`, and the impact score is capped low (`min(35, ratio×100)`): this is a signal
 worth confirming, not an outage.
@@ -99,7 +99,7 @@ expires = "2027-01-01"
   server log.
 - It measures over its **sample window** via counter deltas. A short window right
   after a stats reset, or an unusually quiet one, can make the number jumpy — which
-  is exactly why the volume gate (`max(100, 20 × window_seconds)`) exists.
+  is exactly why the volume gate (100 transactions) exists.
 - The counter is a **cluster/database-wide** aggregate: it can't attribute the
   rollbacks to a particular query or session. That is why the finding is
   `cluster`-scoped and its `[[ignore]]` has no `object` line — there is no durable
@@ -110,9 +110,9 @@ expires = "2027-01-01"
 A just-woken compute often shows a high rollback ratio from the boot sequence
 (`ALTER EXTENSION neon UPDATE`, internal migrations, health checks) over a
 few seconds of stats. pgbot treats a stats window younger than 60s as a cold
-start and drops this finding. It also requires `max(100, 20 × window_seconds)`
+start and drops this finding. It also requires 100
 transactions **and** a non-monitoring client connection; otherwise it suppresses
-or emits at confidence ≤ 0.2. Inspect auto-waits after a scale-to-zero wake;
+it, or reports it as `info` at confidence 0.2 when activity could not be read. Inspect auto-waits after a scale-to-zero wake;
 pass `--no-warm` only if you want the boot-sequence snapshot.
 
 ## Related

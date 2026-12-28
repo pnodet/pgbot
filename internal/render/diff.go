@@ -18,7 +18,8 @@ type DiffInput struct {
 	CurrentAt   time.Time
 	Requested   time.Duration // --since
 	Actual      time.Duration // CurrentAt - BaselineAt (>= Requested)
-	ResetReason string        // non-empty: stats reset between snapshots → all deltas fiction
+	ResetReason string        // non-empty: stats reset between snapshots → only gauge deltas remain
+	QueryReason string        // non-empty: restart kept table stats, query deltas dropped
 	PgssEvicted bool          // pg_stat_statements evicted between snapshots → query deltas incomplete
 	Deltas      *model.Deltas
 }
@@ -55,6 +56,10 @@ func DiffReport(w io.Writer, in DiffInput) {
 		fmt.Fprintln(&b, st.dim("  Cumulative deltas are meaningless across a reset; only same-moment gauges below are trustworthy."))
 		fmt.Fprintln(&b)
 	}
+	if in.QueryReason != "" {
+		fmt.Fprintln(&b, st.warn("⚠ query-level changes are not compared — "+in.QueryReason))
+		fmt.Fprintln(&b)
+	}
 	if in.PgssEvicted {
 		fmt.Fprintln(&b, st.warn("⚠ pg_stat_statements evicted entries between these snapshots — query-level deltas may be incomplete"))
 		fmt.Fprintln(&b, st.dim("  A query that fell out of the top set looks 'gone' here even if it's still running."))
@@ -62,7 +67,11 @@ func DiffReport(w io.Writer, in DiffInput) {
 	}
 
 	if in.Deltas == nil || len(in.Deltas.Changes) == 0 {
-		fmt.Fprintln(&b, st.good("✓ nothing material changed between these snapshots"))
+		if in.ResetReason != "" {
+			fmt.Fprintln(&b, st.dim("No gauge (size, connections, replication) changed materially; everything else can't be compared."))
+		} else {
+			fmt.Fprintln(&b, st.good("✓ nothing material changed between these snapshots"))
+		}
 		_, _ = io.WriteString(w, b.String())
 		return
 	}

@@ -81,3 +81,42 @@ func TestDropQueryDeltas(t *testing.T) {
 		t.Fatalf("kept %+v", d.Changes)
 	}
 }
+
+func TestDropCounterDeltas_keepsGauges(t *testing.T) {
+	d := &model.Deltas{Changes: []model.Delta{
+		{ID: "query.new"}, {ID: "table.seq_scans"}, {ID: "table.dead_ratio"}, {ID: "archiver.failed_count"},
+		{ID: "database.size_bytes"}, {ID: "health.connections"},
+	}}
+	DropCounterDeltas(d)
+	if len(d.Changes) != 2 || d.Changes[0].ID != "database.size_bytes" || d.Changes[1].ID != "health.connections" {
+		t.Fatalf("kept %+v", d.Changes)
+	}
+}
+
+func TestStatsResetBetween_restartPersistence(t *testing.T) {
+	now := time.Date(2026, 8, 12, 10, 0, 0, 0, time.UTC)
+	older, newer := now.Add(-2*time.Hour), now.Add(-3*time.Minute)
+	snap := func(started time.Time, reset *time.Time, seq int64) *model.Context {
+		return &model.Context{
+			CollectedAt: now,
+			Window:      model.Window{PostmasterStartAt: at(started), StatsResetAt: reset},
+			Tables:      &model.Tables{Top: []model.TableStat{{Schema: "public", Name: "t", SeqScans: seq}}},
+		}
+	}
+	cases := []struct {
+		name      string
+		prev, cur *model.Context
+		reset     bool
+	}{
+		{"crash wipes stats_reset to NULL", snap(older, at(older), 100), snap(newer, nil, 2), true},
+		{"never reset, counters went backwards", snap(older, nil, 100), snap(newer, nil, 2), true},
+		{"never reset, counters carried on", snap(older, nil, 100), snap(newer, nil, 105), false},
+		{"never reset, nothing to judge by", snap(older, nil, 0), snap(newer, nil, 5), true},
+		{"no restart, never reset", snap(older, nil, 100), snap(older, nil, 105), false},
+	}
+	for _, c := range cases {
+		if got := StatsResetBetween(c.prev, c.cur) != ""; got != c.reset {
+			t.Errorf("%s: reset = %v, want %v", c.name, got, c.reset)
+		}
+	}
+}

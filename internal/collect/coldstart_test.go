@@ -40,12 +40,20 @@ func TestStampColdStart_observerNeon(t *testing.T) {
 func TestStampColdStart_statsWindow(t *testing.T) {
 	age := int64(7)
 	c := &model.Context{
-		Server: model.ServerInfo{UptimeSeconds: 3600},
+		Server: model.ServerInfo{Provider: "neon", UptimeSeconds: 3600},
 		Window: model.Window{WindowAgeSeconds: &age},
 	}
 	stampColdStart(c)
 	if !c.ColdStart || !strings.Contains(c.ColdStartReason, "stats window") {
 		t.Fatalf("7s stats window must stamp cold_start even with a long uptime, got %+v", c)
+	}
+	c = &model.Context{
+		Server: model.ServerInfo{UptimeSeconds: 90 * 86400},
+		Window: model.Window{WindowAgeSeconds: &age},
+	}
+	stampColdStart(c)
+	if c.ColdStart {
+		t.Error("pg_stat_reset() on a long-running self-hosted server is not a cold start")
 	}
 }
 

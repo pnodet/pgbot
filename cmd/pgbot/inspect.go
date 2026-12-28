@@ -266,23 +266,25 @@ func withStore(path string, c *model.Context) (map[string][]float64, string) {
 		prevSchema, _ := st.LoadLatestSchema(c.Fingerprint)
 		c.Events = events.Derive(c, prevSchema, settingsOf(last.Context), last.CollectedAt)
 
-		// A stats reset / restart between runs makes every delta fiction — suppress
-		// the whole section rather than reporting a wake as a -99.97% change.
-		if reason := diff.StatsResetBetween(last.Context, c); reason != "" {
+		// Prefer a baseline ≥15min old for deltas (avoids same-minute noise);
+		// fall back to the last run so two back-to-back inspects still diff.
+		baseline := last
+		if aged, _ := st.Previous(c.Fingerprint, now, 15*time.Minute); aged != nil {
+			baseline = aged
+		}
+		// A stats reset / restart since that baseline makes every delta fiction —
+		// suppress the whole section rather than reporting a wake as a -99.97%
+		// change. Judged against the baseline, not the last run: the restart may
+		// fall between the two.
+		if reason := diff.StatsResetBetween(baseline.Context, c); reason != "" {
 			c.DeltaSuppressedReason = reason
 		} else {
-			// Prefer a baseline ≥15min old for deltas (avoids same-minute noise);
-			// fall back to the last run so two back-to-back inspects still diff.
-			baseline := last
-			if aged, _ := st.Previous(c.Fingerprint, now, 15*time.Minute); aged != nil {
-				baseline = aged
-			}
 			var yday *diff.Baseline
 			if y, err := st.SameHourYesterday(c.Fingerprint, now); err == nil && y != nil {
 				yday = &diff.Baseline{CollectedAt: y.CollectedAt, Context: y.Context}
 			}
 			c.Deltas = diff.Compute(c, &diff.Baseline{CollectedAt: baseline.CollectedAt, Context: baseline.Context}, yday)
-			if q := diff.QueryDeltasUnreliable(last.Context, c); q != "" {
+			if q := diff.QueryDeltasUnreliable(baseline.Context, c); q != "" {
 				diff.DropQueryDeltas(c.Deltas)
 				c.DeltaSuppressedReason = q
 			}

@@ -30,8 +30,9 @@ func stampColdStart(c *model.Context) {
 	// just-woken Neon compute, stats_reset is ~seconds ago while
 	// pg_postmaster_start_time() can be missing or older than the sample; treat
 	// a young stats window as a cold start so sampled findings (rollback ratio
-	// from ALTER EXTENSION neon UPDATE / health checks) do not fire.
-	if c.Window.WindowAgeSeconds != nil && *c.Window.WindowAgeSeconds < coldStartUptimeSec {
+	// from ALTER EXTENSION neon UPDATE / health checks) do not fire. Elsewhere a
+	// young window is just someone's pg_stat_reset() on a live server.
+	if p := providers.For(c.Server.Provider); p != nil && p.ScaleToZero && c.Window.WindowAgeSeconds != nil && *c.Window.WindowAgeSeconds < coldStartUptimeSec {
 		c.ColdStart = true
 		c.ColdStartReason = fmt.Sprintf("stats window %ds < %ds", *c.Window.WindowAgeSeconds, coldStartUptimeSec)
 		markSampledColdStart(c)
