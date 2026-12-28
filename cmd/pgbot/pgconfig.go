@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/pgrundev/pgbot/internal/config"
+	"github.com/pgrundev/pgbot/internal/events"
 	"github.com/pgrundev/pgbot/internal/findings"
 	"github.com/pgrundev/pgbot/internal/model"
 	"github.com/pgrundev/pgbot/internal/store"
@@ -62,6 +63,14 @@ func computeFindings(c *model.Context, f inspectFlags) error {
 			return err
 		}
 	}
+	replaced := false
+	for _, fd := range c.Findings {
+		if fd.ID == "compute_replaced" && !fd.Suppressed {
+			replaced = true
+			break
+		}
+	}
+	c.Events = events.AbsorbComputeChurn(c.Events, replaced)
 	return nil
 }
 

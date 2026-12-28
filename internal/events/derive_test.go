@@ -101,3 +101,85 @@ func TestDerive_redactsSecretSettings(t *testing.T) {
 		t.Errorf("ssl file paths must be redacted, got before=%q after=%q", e.Before, e.After)
 	}
 }
+
+func TestDerive_ephemeralProviderGUCs(t *testing.T) {
+	prevAt := time.Date(2026, 8, 12, 9, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 8, 12, 9, 10, 0, 0, time.UTC)
+	cur := &model.Context{
+		CollectedAt: time.Date(2026, 8, 12, 9, 17, 0, 0, time.UTC),
+		Server:      model.ServerInfo{Database: "app", Provider: "neon"},
+		Window:      model.Window{PostmasterStartAt: &start},
+		Settings: &model.Settings{Overrides: map[string]string{
+			"work_mem":             "64MB",
+			"neon.compute_id":      "compute-b",
+			"neon.wal_proposer_id": "prop-b",
+		}},
+	}
+	prev := map[string]string{
+		"work_mem":             "4MB",
+		"neon.compute_id":      "compute-a",
+		"neon.wal_proposer_id": "prop-a",
+	}
+	evs := Derive(cur, nil, prev, prevAt)
+	if find(evs, "config.changed", "neon.compute_id") != nil {
+		t.Error("neon.compute_id must not be config.changed")
+	}
+	if find(evs, "config.changed", "neon.wal_proposer_id") != nil {
+		t.Error("neon.wal_proposer_id must not be config.changed")
+	}
+	if find(evs, "config.changed", "work_mem") == nil {
+		t.Error("work_mem should still be config.changed")
+	}
+	if find(evs, "provider.compute_recycled", "neon") != nil {
+		t.Error("compute recycle folds into server.restarted when postmaster moved")
+	}
+	if find(evs, "server.restarted", "app") == nil {
+		t.Error("expected server.restarted")
+	}
+
+	cur.Window.PostmasterStartAt = nil
+	evs = Derive(cur, nil, prev, prevAt)
+	if find(evs, "provider.compute_recycled", "neon") == nil {
+		t.Error("expected provider.compute_recycled when compute id changed without a restart timestamp")
+	}
+}
+
+func TestAbsorbComputeChurn(t *testing.T) {
+	evs := []model.Event{
+		{Kind: "config.changed", Object: "work_mem"},
+		{Kind: "config.changed", Object: "neon.compute_id"},
+		{Kind: "config.changed", Object: "neon.wal_proposer_id"},
+		{Kind: "provider.compute_recycled", Object: "neon"},
+		{Kind: "server.restarted", Object: "app"},
+	}
+	got := AbsorbComputeChurn(evs, true)
+	if find(got, "config.changed", "neon.compute_id") != nil || find(got, "config.changed", "neon.wal_proposer_id") != nil {
+		t.Error("ephemeral GUCs must be absorbed")
+	}
+	if find(got, "provider.compute_recycled", "neon") != nil {
+		t.Error("compute_recycled must be absorbed while compute_replaced is active")
+	}
+	if find(got, "config.changed", "work_mem") == nil || find(got, "server.restarted", "app") == nil {
+		t.Error("real config and restart events must remain")
+	}
+	got = AbsorbComputeChurn(evs, false)
+	if find(got, "provider.compute_recycled", "neon") == nil {
+		t.Error("compute_recycled stays when the finding has not fired yet")
+	}
+}
+
+func TestDerive_ephemeralWithoutProviderProfile(t *testing.T) {
+	cur := &model.Context{
+		CollectedAt: time.Now(),
+		Server:      model.ServerInfo{Provider: "unknown"},
+		Settings:    &model.Settings{Overrides: map[string]string{"neon.compute_id": "b", "work_mem": "64MB"}},
+	}
+	prev := map[string]string{"neon.compute_id": "a", "work_mem": "4MB"}
+	evs := Derive(cur, nil, prev, time.Now().Add(-time.Hour))
+	if find(evs, "config.changed", "neon.compute_id") != nil {
+		t.Error("neon.compute_id is ephemeral even on the generic profile")
+	}
+	if find(evs, "config.changed", "work_mem") == nil {
+		t.Error("work_mem should still change")
+	}
+}

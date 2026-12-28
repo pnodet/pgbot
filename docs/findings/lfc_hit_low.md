@@ -41,7 +41,7 @@ primary lever.
 ## When to ignore it
 
 A brief miss storm after a scale-up or a cold cache after suspend. Re-check under
-application traffic (`pgbot inspect --warm`).
+application traffic (`pgbot inspect`; auto-waits after a scale-to-zero wake).
 
 ```toml
 [[ignore]]

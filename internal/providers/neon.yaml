@@ -12,6 +12,9 @@ monitoring_apps:
   - compute_ctl
   - compute-monitor
   - pgbouncer
+ephemeral_settings:
+  - neon.compute_id
+  - neon.wal_proposer_id
 overrides:
   fsync_off:
     verdict: expected

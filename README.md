@@ -234,7 +234,8 @@ Key `inspect` flags:
 | Flag | |
 |---|---|
 | `--json` · `--format=text\|json\|sarif\|junit\|prometheus` | output format; SARIF uploads to the GitHub Security tab |
-| `--warm[=45s]` | hold the connection before sampling so a scale-to-zero wake isn't the window |
+| `--warm[=45s]` | hold this long before sampling (overrides the scale-to-zero auto-wait) |
+| `--no-warm` | skip the auto-wait after a scale-to-zero wake; sampled metrics are `exactness: cold_start` |
 | `--provider-profile <path.yaml>` | override the embedded provider profile (tests) |
 | `--fail-on=critical\|warn\|info\|none` | the severity that makes the exit code non-zero (the CI gate) |
 | `--profile=full\|schema` | `schema` runs only catalog-derived findings — safe on an empty CI database |
@@ -444,11 +445,12 @@ pgbot inspect "postgres://user:pass@ep-xxx.region.aws.neon.tech/dbname?sslmode=r
   applies) instead of erroring.
 - `pg_stat_statements` is preloaded — just `CREATE EXTENSION pg_stat_statements;`.
 - **Scale-to-zero:** after idle, Neon suspends the compute. **pgstat persists**
-  on wake, but the first inspect is still a cold start (`uptime < 60s`). Sampled
-  findings are suppressed; pass `--warm[=45s]` so the sample window starts after
-  the compute is up (it stays billed-awake). Stock settings like `fsync=off` are
-  **expected** — they appear under "Expected on neon", not as criticals. Tune
-  GUCs with `ALTER DATABASE … SET`.
+  on wake, but connecting is itself the wake — every inspect of an idle endpoint
+  is a cold start unless pgbot waits. Inspect auto-holds ~90s after a just-woken
+  compute (billed-awake); `--no-warm` skips that and marks sampled health
+  `exactness: cold_start`. `--warm[=45s]` sets an explicit hold. Stock settings
+  like `fsync=off` are **expected** — they appear under "Expected on neon", not
+  as criticals. Tune GUCs with `ALTER DATABASE … SET`.
 
 ### Supabase
 
@@ -515,6 +517,7 @@ pgbot inspect <connection-string>   # URL or libpq DSN, or set $DATABASE_URL
   --json                 emit the versioned, PII-free Context (the agent/script contract)
   --interval 1s          gap between the two counter samples (min 500ms)
   --warm[=45s]           hold the connection before sampling (scale-to-zero wake)
+  --no-warm              skip the auto-wait; sampled metrics are exactness=cold_start
   --no-store             don't read or write the local baseline
   --no-color             disable ANSI (also honors NO_COLOR and non-TTY)
 
@@ -742,8 +745,8 @@ pgbot detects the platform (RDS, Aurora, Cloud SQL, Azure Flexible Server,
 Supabase, Neon) and prints the provider-specific steps to enable
 `pg_stat_statements` when it's missing. Supabase (`:6543`) and Neon (`-pooler`)
 default to a pooled endpoint, which pgbot notes without degrading its rates;
-Neon pgstat **persists** across scale-to-zero, but the first inspect after a wake
-is a cold start — pass `--warm` (sampled findings are suppressed otherwise). Full
+Neon pgstat **persists** across scale-to-zero, but connecting wakes the compute —
+inspect waits ~90s after a just-woken endpoint unless you pass `--no-warm`. Full
 per-provider notes and the live-verification checklist are in
 [`docs/providers.md`](docs/providers.md).
 
@@ -911,18 +914,22 @@ has the page.
 
 Scale-to-zero databases (Neon, Databricks Lakebase, and similar) suspend the
 compute after idle. On Neon, **pgstat persists** across that wake — counters are
-not discarded — but the first connection is still a **cold start**: uptime is
-under a minute, and sampled rates largely describe pgbot waking the database.
+not discarded — but connecting **is** the wake. Inspect waits ~90s after a
+just-woken compute so sampled rates are not the boot sequence (`--no-warm` to
+skip). Without that wait, uptime is seconds and rates describe pgbot.
 
 pgbot detects this and **degrades rather than lies**:
 
-- If the statistics were reset (or the server restarted) since the last run, the
-  entire `deltas` section is suppressed with a reason — a counter going from 40M
-  to 12k is a wake, not a −99.97% change.
+- If the statistics were reset since the last run, the entire `deltas` section
+  is suppressed with a reason. A postmaster restart alone (Neon compute replace)
+  keeps table-stat deltas — pgstat persists — and only drops `pg_stat_statements`
+  diffs (`query.new` / `query.mean_ms`).
 - On a **cold start** (`uptime < 60s` or postmaster started during the sample
   window), sampled findings (`high_rollback_ratio`, cache-hit, wait events) are
-  suppressed. Pass `--warm[=45s]` to hold the connection (compute stays
-  billed-awake) before opening the sample window.
+  suppressed and sampled sections are labelled `exactness: cold_start`. On a
+  scale-to-zero provider, inspect **waits ~90s** after a just-woken compute so
+  the sample is not the boot sequence (`--no-warm` to skip; `--warm[=45s]` for
+  an explicit hold).
 - On a **cold window** (stats younger than 15 minutes), counter-based findings —
   unused indexes, cache-hit, sequential-scan-heavy — stay suppressed, because
   they'd be meaningless or actively dangerous. Gauges (blocking chains,

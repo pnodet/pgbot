@@ -410,7 +410,7 @@ var catalog = map[string]Meta{
 	},
 	"io_timing_off": {
 		Severity: "info", CriticalWhen: "",
-		Dimension: "throughput", ObjectClass: "setting",
+		Dimension: "observability", ObjectClass: "setting",
 		Scope:   "infra",
 		Related: []string{"wait_io_bound"},
 	},
@@ -447,7 +447,7 @@ var catalog = map[string]Meta{
 	},
 	"compute_replaced": {
 		Severity: "info", CriticalWhen: "",
-		Dimension: "throughput", ObjectClass: "cluster",
+		Dimension: "observability", ObjectClass: "cluster",
 		Scope:    "history",
 		Requires: []string{"neon", "a baseline snapshot"},
 		Related:  []string{"high_rollback_ratio"},
@@ -581,12 +581,12 @@ var summaries = map[string]string{
 	"work_mem_overcommit":          "work_mem × max_connections exceeds effective_cache_size — OOM risk",
 	"statement_timeout_unset":      "no cluster-wide statement_timeout — a runaway query can run forever",
 	"io_timing_off":                "track_io_timing off, so per-query IO time is unavailable",
+	"compute_replaced":             "neon.compute_id changed across recent snapshots — frequent suspend/replace, or pgbot waking the compute",
 	"high_rollback_ratio":          "an unusually high share of transactions roll back",
 	"pg_stat_statements_missing":   "pg_stat_statements isn't enabled — no query-level visibility",
 	"stale_stats_window":           "the cumulative statistics window is very old — rates are near-meaningless",
 	"settings_not_durable":         "tuning GUCs are session-scoped and will not survive a compute swap",
 	"lfc_hit_low":                  "Neon's Local File Cache hit ratio is low — getpage traffic to the pageserver",
-	"compute_replaced":             "neon.compute_id changed across recent snapshots — frequent suspend/replace",
 	"cluster_size_high":            "project size is approaching neon.max_cluster_size",
 	"deprecated_extension":         "an installed extension is listed in neon.deprecated_extensions",
 }

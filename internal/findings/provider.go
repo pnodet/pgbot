@@ -103,17 +103,34 @@ func neonFindings(c *model.Context, add func(model.Finding)) {
 		}
 	}
 	ids := uniqueNonEmpty(append([]string{n.ComputeID}, n.PriorComputeIDs...))
-	if len(ids) >= computeReplaceMinIDs {
-		add(model.Finding{
-			ID: "compute_replaced", Severity: model.SeverityInfo,
-			Title:       fmt.Sprintf("Compute replaced %d times across recent snapshots", len(ids)),
-			Detail:      "neon.compute_id changed across stored baselines. Frequent replacements mean scale-to-zero or compute resizes; sampled rates from a just-woken compute describe pgbot, not the application.",
-			Evidence:    ids,
-			Remediation: "Align pgbot's schedule with application traffic, or run with --warm so the sample window starts after the compute is up.",
-			Impact:      impact(model.DimThroughput, 20, "compute churn", "distinct neon.compute_id across recent snapshots"),
-			Confidence:  0.7,
-		})
+	if len(ids) < computeReplaceMinIDs {
+		return
 	}
+	snaps, cold := n.HistorySnapshots, n.HistoryColdStarts
+	observer := snaps >= computeReplaceMinIDs && len(ids) == snaps && cold == snaps
+	ev := append([]string{}, ids...)
+	if snaps > 0 {
+		ev = append(ev, fmt.Sprintf("%d/%d stored snapshots were cold starts", cold, snaps))
+	}
+	f := model.Finding{
+		ID: "compute_replaced", Severity: model.SeverityInfo,
+		Evidence:   ev,
+		Impact:     impact(model.DimObservability, 20, "compute churn", "distinct neon.compute_id across recent snapshots"),
+		Confidence: 0.7,
+	}
+	if observer {
+		f.Title = fmt.Sprintf("pgbot woke this compute on all %d recent runs", snaps)
+		f.Detail = "Each stored snapshot has a distinct neon.compute_id and was a cold start. The endpoint sleeps between inspects; this connection is what starts the compute. Sampled metrics will never capture application traffic on this schedule, and each run bills a Neon compute start."
+		f.Remediation = "Inspect during application traffic, raise the scale-to-zero idle timeout, or keep a compute warm. --no-warm captures the boot sequence on purpose."
+		f.Confidence = 0.85
+		f.Impact.Estimate = "observer effect"
+		f.Impact.Basis = "N distinct compute_id on N cold-start snapshots"
+	} else {
+		f.Title = fmt.Sprintf("Compute replaced %d times across recent snapshots", len(ids))
+		f.Detail = "neon.compute_id changed across stored baselines. Frequent replacements mean scale-to-zero or compute resizes. If the wake is application traffic, users see multi-second cold starts; if it is pgbot, sampled rates describe the boot sequence."
+		f.Remediation = "Align pgbot's schedule with application traffic, or inspect while the compute is already warm. Consider a scale-to-zero floor if the workload is latency-sensitive."
+	}
+	add(f)
 }
 
 func uniqueNonEmpty(in []string) []string {

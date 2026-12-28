@@ -40,7 +40,7 @@
               "helpUri": "https://github.com/pgrundev/pgbot/blob/main/docs/findings/io_timing_off.md",
               "properties": {
                 "defaultSeverity": "info",
-                "dimension": "throughput",
+                "dimension": "observability",
                 "security-severity": "2.0"
               }
             },

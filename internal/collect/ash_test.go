@@ -122,11 +122,47 @@ func TestProfileFrom_failureVsIdle(t *testing.T) {
 
 func TestAshSQL_versionGate(t *testing.T) {
 	pg13 := ashSQL(conn.Capabilities{VersionNum: 130000})
-	if !strings.Contains(pg13, "NULL::bigint") {
-		t.Error("PG13 SQL must select a NULL literal, not the query_id column")
+	if !strings.Contains(pg13, "NULL::text") {
+		t.Error("PG13 SQL must select a NULL text literal, not the query_id column")
 	}
 	pg14 := ashSQL(conn.Capabilities{VersionNum: 140000})
-	if strings.Contains(pg14, "NULL::bigint") {
+	if strings.Contains(pg14, "NULL::text") {
 		t.Error("PG14+ SQL must select the real query_id column")
+	}
+	if strings.Contains(pg14, "query_id::text::bigint") || strings.Contains(pg14, "query_id::bigint") {
+		t.Error("query_id must stay text — ::bigint overflows unsigned ids above 2^63-1")
+	}
+}
+
+func TestWaitScanRow_unsignedQueryID(t *testing.T) {
+	big := "18446744073709551615" // 2^64-1, does not fit int64
+	s := waitScanRow{QueryID: &big}.sample()
+	if s.QueryID != nil {
+		t.Errorf("overflowing query_id must be dropped, got %d", *s.QueryID)
+	}
+	ok := "42"
+	s = waitScanRow{QueryID: &ok}.sample()
+	if s.QueryID == nil || *s.QueryID != 42 {
+		t.Errorf("int64 query_id should parse, got %+v", s.QueryID)
+	}
+}
+
+func TestFailPoll_stopsAfterIdenticalErrors(t *testing.T) {
+	res := ashResult{}
+	consecutive := 0
+	var lastKey string
+	stop := false
+	err := errors.New("ERROR: integer out of range (SQLSTATE 22003)")
+	for i := 0; i < 5; i++ {
+		failPoll(&res, err, &consecutive, &lastKey, &stop)
+		if stop {
+			break
+		}
+	}
+	if !stop {
+		t.Fatal("identical errors must fail-fast")
+	}
+	if res.failures != ashFailFast {
+		t.Errorf("should stop at %d failures, got %d", ashFailFast, res.failures)
 	}
 }

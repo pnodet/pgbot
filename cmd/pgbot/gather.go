@@ -22,6 +22,10 @@ func gather(ctx context.Context, connString string, f inspectFlags) (*model.Cont
 	}
 	defer target.Close()
 
+	if err := holdAfterConnect(ctx, target, &f); err != nil {
+		return nil, "", err
+	}
+
 	if target.Pooler.Detected {
 		if f.strictPooler {
 			fmt.Fprintln(os.Stderr, target.Pooler.StrictMessage())

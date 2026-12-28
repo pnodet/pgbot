@@ -90,6 +90,6 @@ func (t *Target) selfPredicate() string {
 		}
 		b.WriteString(strconv.FormatUint(uint64(p), 10))
 	}
-	b.WriteString("]::int[])")
+	b.WriteString("]::bigint[])")
 	return b.String()
 }

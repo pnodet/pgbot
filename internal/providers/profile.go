@@ -36,14 +36,15 @@ type SettingsLayer struct {
 
 // Profile is one managed-Postgres platform's analysis overlay.
 type Profile struct {
-	Name            string                     `yaml:"name"`
-	AssumeSSD       bool                       `yaml:"assume_ssd"`
-	ScaleToZero     bool                       `yaml:"scale_to_zero"`
-	SettingsLayer   SettingsLayer              `yaml:"settings_layer"`
-	ProposerNames   []string                   `yaml:"proposer_names"`
-	MonitoringApps  []string                   `yaml:"monitoring_apps"`
-	SuppressSampled bool                       `yaml:"suppress_sampled"`
-	Overrides       map[string]FindingOverride `yaml:"overrides"`
+	Name              string                     `yaml:"name"`
+	AssumeSSD         bool                       `yaml:"assume_ssd"`
+	ScaleToZero       bool                       `yaml:"scale_to_zero"`
+	SettingsLayer     SettingsLayer              `yaml:"settings_layer"`
+	ProposerNames     []string                   `yaml:"proposer_names"`
+	MonitoringApps    []string                   `yaml:"monitoring_apps"`
+	SuppressSampled   bool                       `yaml:"suppress_sampled"`
+	EphemeralSettings []string                   `yaml:"ephemeral_settings"`
+	Overrides         map[string]FindingOverride `yaml:"overrides"`
 }
 
 // Generic is the self-hosted default: conf-file edits, ALTER SYSTEM, restarts.
@@ -95,6 +96,21 @@ func (p *Profile) IsProposer(standbyNames string) bool {
 		}
 	}
 	return true
+}
+
+// IsEphemeralSetting reports whether this GUC is a provider lifecycle attribute
+// (compute id, proposer id) that churns on every wake — not a config change to
+// investigate.
+func (p *Profile) IsEphemeralSetting(name string) bool {
+	if p == nil {
+		return false
+	}
+	for _, s := range p.EphemeralSettings {
+		if strings.EqualFold(s, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func proposerMembers(s string) []string {

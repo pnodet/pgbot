@@ -113,3 +113,50 @@ func TestNeonProfile_unconfirmedDoesNotSuppress(t *testing.T) {
 		t.Error("unconfirmed neon must not fully suppress into provider_expected")
 	}
 }
+
+func TestComputeReplaced_observerWake(t *testing.T) {
+	c := &model.Context{
+		Server: model.ServerInfo{Provider: "neon"},
+		Neon: &model.NeonStatus{
+			ComputeID:         "c3",
+			PriorComputeIDs:   []string{"c1", "c2"},
+			HistorySnapshots:  3,
+			HistoryColdStarts: 3,
+		},
+	}
+	f := has(Compute(c), "compute_replaced")
+	if f == nil {
+		t.Fatal("expected compute_replaced")
+	}
+	if f.Impact.Dimension != model.DimObservability {
+		t.Errorf("dimension=%q, want observability", f.Impact.Dimension)
+	}
+	if !strings.Contains(f.Title, "pgbot woke") {
+		t.Errorf("observer pattern must name pgbot as the wake, got %q", f.Title)
+	}
+	if !strings.Contains(f.Detail, "never capture application traffic") {
+		t.Errorf("detail should say the window cannot capture the app, got %q", f.Detail)
+	}
+}
+
+func TestComputeReplaced_genericChurn(t *testing.T) {
+	c := &model.Context{
+		Server: model.ServerInfo{Provider: "neon"},
+		Neon: &model.NeonStatus{
+			ComputeID:         "c3",
+			PriorComputeIDs:   []string{"c1", "c2"},
+			HistorySnapshots:  8,
+			HistoryColdStarts: 3,
+		},
+	}
+	f := has(Compute(c), "compute_replaced")
+	if f == nil {
+		t.Fatal("expected compute_replaced")
+	}
+	if strings.Contains(f.Title, "pgbot woke") {
+		t.Errorf("mixed history must not claim observer-only, got %q", f.Title)
+	}
+	if f.Impact.Dimension != model.DimObservability {
+		t.Errorf("dimension=%q", f.Impact.Dimension)
+	}
+}

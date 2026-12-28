@@ -377,6 +377,20 @@ func TestColdStart_suppressesSampled(t *testing.T) {
 	}
 }
 
+func TestColdStart_statsWindowSuppressesSampled(t *testing.T) {
+	age := int64(7)
+	c := &model.Context{
+		Window:   model.Window{SampleSeconds: 5, WindowAgeSeconds: &age},
+		Health:   &model.Health{RollbackRatio: ptr(0.35), TPS: ptr(200), CacheHitRatio: ptr(0.80), CacheBlocks: i64(50_000)},
+		Activity: &model.Activity{ByApp: map[string]int{"compute_ctl": 1}},
+	}
+	// Production stamps ColdStart from WindowAgeSeconds before Compute.
+	c.ColdStart = true
+	if has(Compute(c), "high_rollback_ratio") != nil {
+		t.Error("7s stats window (Neon boot) must suppress high_rollback_ratio")
+	}
+}
+
 func TestSettingsNotDurable(t *testing.T) {
 	c := &model.Context{
 		Server: model.ServerInfo{Provider: "neon", ProviderConfidence: 1.0, Database: "neondb"},

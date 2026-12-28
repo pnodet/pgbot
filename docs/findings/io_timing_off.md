@@ -2,7 +2,7 @@
 id: io_timing_off
 severity: info
 critical_when: ""
-dimension: throughput
+dimension: observability
 object: setting
 scope: infra
 requires: []
@@ -12,7 +12,7 @@ related: [wait_io_bound]
 
 # io_timing_off
 
-**Severity:** info · **Dimension:** throughput · **Object identity:** `setting:track_io_timing` (see [configuration](../configuration.md)) · **Requires:** —
+**Severity:** info · **Dimension:** observability · **Object identity:** `setting:track_io_timing` (see [configuration](../configuration.md)) · **Requires:** —
 
 ## What pgbot observed
 

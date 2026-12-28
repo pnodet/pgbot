@@ -13,7 +13,8 @@ var dimensionOrder = []struct{ key, title, blurb string }{
 	{"storage", "Storage", "Disk wasted by bloat, dead tuples, and indexes that earn nothing."},
 	{"latency", "Latency", "Individual queries made slow by missing indexes or stale plans."},
 	{"throughput", "Throughput", "Whole-database capacity lost to waits, cache misses, and write amplification."},
-	{"cost", "Cost & visibility", "Over-provisioning and missing instrumentation."},
+	{"cost", "Cost", "Over-provisioning — paying for capacity the workload does not use."},
+	{"observability", "Observability", "The diagnostic itself is incomplete or measures pgbot, not the application."},
 }
 
 var severityRank = map[string]int{"critical": 0, "warn": 1, "info": 2}

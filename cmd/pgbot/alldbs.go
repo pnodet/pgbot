@@ -24,7 +24,7 @@ import (
 // opening N connections to a cluster that already fired connection_saturation
 // would be the wrong default.
 func runInspectAll(ctx context.Context, connString string, f inspectFlags) error {
-	dbs, err := listAllDatabases(ctx, connString)
+	dbs, err := listAllDatabases(ctx, connString, &f)
 	if err != nil {
 		return fmt.Errorf("list databases: %s", conn.RedactConnString(err.Error()))
 	}
@@ -124,12 +124,15 @@ func inspectOne(ctx context.Context, connString, database string, f inspectFlags
 }
 
 // listAllDatabases returns the connectable, non-template databases, sorted.
-func listAllDatabases(ctx context.Context, connString string) ([]string, error) {
+func listAllDatabases(ctx context.Context, connString string, f *inspectFlags) ([]string, error) {
 	target, err := conn.Connect(ctx, connString)
 	if err != nil {
 		return nil, err
 	}
 	defer target.Close()
+	if err := holdAfterConnect(ctx, target, f); err != nil {
+		return nil, err
+	}
 	rows, err := target.Pool.Query(ctx, `SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname`)
 	if err != nil {
 		return nil, err

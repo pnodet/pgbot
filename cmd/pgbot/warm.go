@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/pgrundev/pgbot/internal/conn"
+	"github.com/pgrundev/pgbot/internal/providers"
+)
+
+// On a scale-to-zero provider the inspect connection is what wakes the compute.
+// Sampling immediately then measures the boot sequence. Default hold after a
+// just-woken compute; --no-warm skips it (exactness: cold_start on sampled
+// metrics). --warm[=45s] still sets an explicit hold.
+const (
+	autoWarmDuration = 90 * time.Second
+	autoWarmUptime   = 60 * time.Second
+)
+
+func decideWarm(f inspectFlags, scaleToZero bool, uptime time.Duration) time.Duration {
+	if f.noWarm || f.schemaProfile() {
+		return 0
+	}
+	if f.warm > 0 {
+		return f.warm
+	}
+	if scaleToZero && uptime > 0 && uptime < autoWarmUptime {
+		return autoWarmDuration
+	}
+	return 0
+}
+
+// holdAfterConnect waits so a scale-to-zero wake is not the sample window.
+// Uses the parent context (Ctrl-C), not the connect timeout. After a successful
+// hold, f.warm is cleared so a later inspectOne in --all-databases does not wait
+// again.
+func holdAfterConnect(ctx context.Context, t *conn.Target, f *inspectFlags) error {
+	if t == nil || f == nil {
+		return nil
+	}
+	p := providers.For(string(t.Caps.Provider))
+	var uptime time.Duration
+	if !t.Caps.StartedAt.IsZero() {
+		uptime = time.Since(t.Caps.StartedAt)
+	}
+	explicit := f.warm > 0
+	hold := decideWarm(*f, p.ScaleToZero, uptime)
+	if hold <= 0 {
+		return nil
+	}
+	// gather / ask / indexes wrap work in a 30s budget. Auto-waiting 90s there
+	// would always miss the deadline; stampColdStart still marks exactness.
+	// inspect passes the process context (no deadline) so the wait runs.
+	if deadline, ok := ctx.Deadline(); ok && !explicit {
+		if time.Until(deadline) < hold+15*time.Second {
+			return nil
+		}
+	}
+	if explicit {
+		fmt.Fprintf(os.Stderr, "pgbot: holding connection for %s (--warm); the compute stays billed-awake\n", hold)
+	} else {
+		fmt.Fprintf(os.Stderr, "pgbot: this %s compute was woken by this connection (uptime %s); holding %s so the sample is not the boot sequence (--no-warm to skip; billed-awake)\n",
+			p.Name, uptime.Round(time.Second), hold)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(hold):
+	}
+	f.warm = 0
+	return nil
+}

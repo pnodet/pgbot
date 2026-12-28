@@ -5,7 +5,7 @@
 SELECT coalesce(nullif(application_name, ''), '(none)') AS app_name,
        coalesce(usename, '(none)')                       AS username,
        coalesce(state, 'unknown')                        AS state,
-       count(*)                                          AS n
+       count(*)::bigint                                  AS n
 FROM pg_stat_activity
 WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
 GROUP BY 1, 2, 3

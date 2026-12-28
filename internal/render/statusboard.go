@@ -107,20 +107,28 @@ func buildBoard(c *model.Context) []boardRow {
 		if h.CacheHitRatio != nil {
 			s, k := statusFor("low_cache_hit")
 			note := ""
-			if !h.CacheHitUsable() {
-				// too little block traffic in the window to grade — show the
-				// number, not a verdict (see model.CacheHitMinBlocks). PR#1.
+			switch {
+			case h.Exactness == model.ExactnessColdStart:
+				s, k, note = "n/a", kInfo, "cold start — ignore"
+			case !h.CacheHitUsable():
 				s, k, note = "n/a", kInfo, "thin sample"
 			}
 			rows = append(rows, boardRow{"cache", s, k, pct(*h.CacheHitRatio), note})
 		}
 		if h.TPS != nil {
-			rows = append(rows, boardRow{"throughput", "ok", kOK, humanNum(*h.TPS) + " tps", ""})
+			s, k, note := "ok", kOK, ""
+			if h.Exactness == model.ExactnessColdStart {
+				s, k, note = "n/a", kInfo, "cold start — ignore"
+			}
+			rows = append(rows, boardRow{"throughput", s, k, humanNum(*h.TPS) + " tps", note})
 		}
 		if h.RollbackRatio != nil {
 			s, k := statusFor("high_rollback_ratio")
 			note := ""
-			if *h.RollbackRatio >= 0.10 {
+			switch {
+			case h.Exactness == model.ExactnessColdStart:
+				s, k, note = "n/a", kInfo, "cold start — ignore"
+			case *h.RollbackRatio >= 0.10:
 				note = "app error handling?"
 			}
 			rows = append(rows, boardRow{"rollbacks", s, k, pct(*h.RollbackRatio), note})

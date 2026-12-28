@@ -13,6 +13,7 @@ const (
 	ExactnessScraped     = "scraped"             // a point-in-time gauge read
 	ExactnessUnavailable = "unavailable"         // capability/extension absent; see Reason
 	ExactnessReset       = "reset_during_sample" // a counter reset between samples; rates omitted
+	ExactnessColdStart   = "cold_start"          // sampled during a scale-to-zero wake; numbers describe boot, not load
 )
 
 // Severity levels for Finding, highest first.
@@ -87,7 +88,7 @@ type Context struct {
 // happened SOMEWHERE in a time range (OccurredAfter..OccurredBefore) — pgbot
 // never renders a precise time it merely inferred.
 type Event struct {
-	Kind           string     `json:"kind"` // schema.index_dropped, config.changed, server.restarted, stats.reset, ...
+	Kind           string     `json:"kind"` // schema.index_dropped, config.changed, server.restarted, provider.compute_recycled, stats.reset, ...
 	Object         string     `json:"object,omitempty"`
 	Before         string     `json:"before,omitempty"`
 	After          string     `json:"after,omitempty"`
@@ -251,7 +252,13 @@ const CacheHitMinBlocks = 10_000
 // traffic to be graded (see CacheHitMinBlocks). Callers that print or judge the
 // ratio must check this, not just != nil. Nil-safe.
 func (h *Health) CacheHitUsable() bool {
-	return h != nil && h.CacheHitRatio != nil && h.CacheBlocks != nil && *h.CacheBlocks >= CacheHitMinBlocks
+	if h == nil || h.CacheHitRatio == nil || h.CacheBlocks == nil {
+		return false
+	}
+	if h.Exactness == ExactnessColdStart {
+		return false
+	}
+	return *h.CacheBlocks >= CacheHitMinBlocks
 }
 
 // Activity is a point-in-time read of pg_stat_activity.
@@ -603,6 +610,8 @@ type NeonStatus struct {
 	GetpageP99Ms         *float64 `json:"getpage_p99_ms,omitempty"`
 	DeprecatedExtensions []string `json:"deprecated_extensions,omitempty"`
 	PriorComputeIDs      []string `json:"-"`
+	HistorySnapshots     int      `json:"-"` // this run + stored recents used for compute_replaced
+	HistoryColdStarts    int      `json:"-"`
 }
 
 // SafetyGuard is one machine-actionable guard against a destructive action. An
@@ -708,18 +717,19 @@ type Finding struct {
 // commensurable, so the renderer sorts within a dimension and labels which one.
 type Impact struct {
 	Score     float64 `json:"score"`     // 0–100 sort key WITHIN a dimension
-	Dimension string  `json:"dimension"` // latency | throughput | storage | risk | cost
+	Dimension string  `json:"dimension"` // latency | throughput | storage | risk | cost | observability
 	Estimate  string  `json:"estimate"`  // magnitude, e.g. "≈43 GB", "≈2.1s/min of query time"
 	Basis     string  `json:"basis"`     // how it was derived — must be human-checkable
 }
 
 // Impact dimensions.
 const (
-	DimLatency    = "latency"
-	DimThroughput = "throughput"
-	DimStorage    = "storage"
-	DimRisk       = "risk" // time-to-incident; pinned to the top of the report
-	DimCost       = "cost"
+	DimLatency       = "latency"
+	DimThroughput    = "throughput"
+	DimStorage       = "storage"
+	DimRisk          = "risk" // time-to-incident; pinned to the top of the report
+	DimCost          = "cost"
+	DimObservability = "observability" // quality of the diagnostic itself, not of the database
 )
 
 // Deltas is the temporal differentiator: what changed vs the baseline store.

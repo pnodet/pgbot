@@ -10,6 +10,6 @@ SELECT archived_count,
        coalesce(last_failed_wal, '')   AS last_failed_wal,
        last_failed_time,
        stats_reset,
-       (current_setting('archive_command') <> ''
-          OR coalesce(current_setting('archive_library', true), '') <> '') AS has_archive_command
+       (btrim(lower(current_setting('archive_command'))) NOT IN ('', '(disabled)', 'disabled')
+          OR coalesce(btrim(current_setting('archive_library', true)), '') <> '') AS has_archive_command
 FROM pg_stat_archiver;

@@ -15,9 +15,16 @@ separately by `model.SchemaVersion` (currently 1.3.0).
   `sync_rep_degraded` treats an active `wal_proposer_slot` as satisfying
   `walproposer`. Schema **1.3.0** (additive): `provider_expected`, `cold_start`,
   `neon`, `server.provider_confidence`, `activity.by_app`, `settings.sources`.
-- **`--warm[=45s]`** holds the connection before sampling so a scale-to-zero
-  wake is not the sample window. Cold-start snapshots suppress sampled findings
+- **`--warm[=45s]`** / **`--no-warm`.** On a scale-to-zero provider, connecting
+  *is* the wake. Inspect auto-holds ~90s after a just-woken compute so the
+  sample is not the boot sequence; `--no-warm` skips that and marks sampled
+  health `exactness: cold_start`. Cold-start snapshots suppress sampled findings
   and print a banner.
+- **`compute_replaced` synthesizes compute churn.** Distinct `neon.compute_id`
+  values across snapshots are one finding (dimension **observability**), not
+  `config.changed` events. When N computes = N snapshots = N cold starts, the
+  title names pgbot as the wake: the endpoint sleeps between inspects. `io_timing_off`
+  moves to the same dimension.
 - **Neon-positive findings:** `lfc_hit_low`, `cluster_size_high`,
   `compute_replaced`, `deprecated_extension`, plus `settings_not_durable` for
   session-scoped GUCs on AlterDBRole-only providers.
@@ -43,11 +50,21 @@ separately by `model.SchemaVersion` (currently 1.3.0).
 
 ### Fixed
 - **Collector int4 overflow on long-lived clusters.** `age(xid)` / `mxid_age()`
-  return `int4`; wrapping them in `::bigint` did not prevent evaluation.
-  Horizon and wraparound SQL now use xid8 subtraction (`pg_current_xact_id() -
-  xid::xid8`) and widen remaining integer casts. The wait sampler keeps the
-  first poll error (redacted) on `WaitProfile.Reason` instead of a generic
-  "all N polls errored".
+  return `int4` (SQLSTATE 22003). `xid::xid8` is not a valid cast on some PG17
+  builds including Neon (SQLSTATE 42846). Horizon and wraparound SQL now compute
+  unsigned 32-bit xid distance via text (`pg_current_xact_id()::text::bigint`)
+  and read `next_multixact_id` from `pg_control_checkpoint`. The wait sampler
+  keeps the first poll error (redacted) on `WaitProfile.Reason`.
+- **Cold-start uses the stats-reset window**, not only postmaster uptime. A 7s
+  Neon wake (header `"7s window"`) suppressed sampled findings including
+  `high_rollback_ratio` from compute boot (`ALTER EXTENSION neon UPDATE`).
+- **Wait sampler fail-fast.** After 3 identical poll errors the ASH window
+  stops instead of 45–50 round trips. `query_id` is selected as text (unsigned
+  64-bit ids overflow `::bigint`). Activity falls back to a counts-only query
+  when timestamp extracts overflow. `archive_command = '(disabled)'` is not a
+  command. pgss top is aggregated by `queryid`.
+- **`high_rollback_ratio`** no longer fires on Neon probe noise: volume floor
+  is `max(100, 20 × window_seconds)` plus a non-monitoring-client workload gate.
 - **`high_rollback_ratio`** no longer fires on Neon probe noise: volume floor
   is `max(100, 20 × window_seconds)` plus a non-monitoring-client workload gate.
 

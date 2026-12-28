@@ -2,7 +2,7 @@
 id: <finding_id>
 severity: warn            # base severity: critical | warn | info
 critical_when: ""         # when it escalates to critical ("" if the severity is fixed)
-dimension: storage        # risk | storage | latency | throughput  (must match Impact.Dimension)
+dimension: storage        # risk | storage | latency | throughput | cost | observability
 object: cluster           # suppression object class: cluster|relation|index|query|slot|sub|setting|db
 requires: []              # capabilities/versions, e.g. [pg_stat_statements, PG16+]
 thresholds: []            # overridable [thresholds] keys, e.g. [unused_index_min_size_mb]

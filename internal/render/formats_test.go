@@ -32,7 +32,7 @@ func sampleContextForFormats() *model.Context {
 			},
 			{
 				ID: "io_timing_off", Object: "setting:track_io_timing", Severity: model.SeverityInfo,
-				Title: "track_io_timing is off", Impact: model.Impact{Dimension: model.DimThroughput, Score: 15},
+				Title: "track_io_timing is off", Impact: model.Impact{Dimension: model.DimObservability, Score: 15},
 			},
 			{
 				ID: "checksums_disabled", Object: "setting:data_checksums", Severity: model.SeverityInfo,

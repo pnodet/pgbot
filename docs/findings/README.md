@@ -82,13 +82,18 @@ Whole-database capacity lost to waits, cache misses, and write amplification.
 - **[wait_lwlock_pressure](wait_lwlock_pressure.md)** · Warn — time spent on lightweight-lock contention (ASH)
 - **[work_mem_low](work_mem_low.md)** · Warn — queries spill sorts/hashes to temp files — work_mem too small
 - **[autovacuum_long_running](autovacuum_long_running.md)** · Info — an autovacuum worker has been running over an hour
-- **[compute_replaced](compute_replaced.md)** · Info — neon.compute_id changed across recent snapshots — frequent suspend/replace
-- **[io_timing_off](io_timing_off.md)** · Info — track_io_timing off, so per-query IO time is unavailable
 
-## Cost & visibility
+## Cost
 
-Over-provisioning and missing instrumentation.
+Over-provisioning — paying for capacity the workload does not use.
 
 - **[connections_overprovisioned](connections_overprovisioned.md)** · Info — max_connections far above what's used — wasted memory reservation
 - **[pg_stat_statements_missing](pg_stat_statements_missing.md)** · Info — pg_stat_statements isn't enabled — no query-level visibility
 - **[stale_stats_window](stale_stats_window.md)** · Info — the cumulative statistics window is very old — rates are near-meaningless
+
+## Observability
+
+The diagnostic itself is incomplete or measures pgbot, not the application.
+
+- **[compute_replaced](compute_replaced.md)** · Info — neon.compute_id changed across recent snapshots — frequent suspend/replace, or pgbot waking the compute
+- **[io_timing_off](io_timing_off.md)** · Info — track_io_timing off, so per-query IO time is unavailable

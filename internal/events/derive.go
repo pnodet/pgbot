@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pgrundev/pgbot/internal/model"
+	"github.com/pgrundev/pgbot/internal/providers"
 )
 
 // inferredConfidence is used for schema changes we only know happened somewhere
@@ -46,8 +47,11 @@ func Derive(cur *model.Context, prevSchema []model.SchemaObject, prevSettings ma
 		out = append(out, schemaEvents(prevSchema, cur.Schema.Objects, window)...)
 	}
 
-	// Config diff (inferred window).
-	out = append(out, configEvents(prevSettings, currentSettings(cur), window)...)
+	// Config diff (inferred window). Provider-lifecycle GUCs (compute id) are
+	// not config.changed — they fold into server.restarted, or a dedicated
+	// provider.compute_recycled when the postmaster timestamp did not move.
+	restarted := cur.Window.PostmasterStartAt != nil && after(cur.Window.PostmasterStartAt, prevAt)
+	out = append(out, configEvents(prevSettings, currentSettings(cur), window, providers.For(cur.Server.Provider), restarted)...)
 
 	return out
 }
@@ -78,14 +82,21 @@ func schemaEvents(prev, cur []model.SchemaObject, window func(model.Event) model
 	return out
 }
 
-func configEvents(prev, cur map[string]string, window func(model.Event) model.Event) []model.Event {
+func configEvents(prev, cur map[string]string, window func(model.Event) model.Event, profile *providers.Profile, restarted bool) []model.Event {
 	if len(prev) == 0 {
 		return nil
 	}
 	var out []model.Event
 	seen := map[string]bool{}
+	recycled := false
 	for name, v := range cur {
 		seen[name] = true
+		if isEphemeralName(profile, name) {
+			if pv, ok := prev[name]; !ok || pv != v {
+				recycled = true
+			}
+			continue
+		}
 		if pv, ok := prev[name]; ok && pv != v {
 			out = append(out, window(model.Event{Kind: "config.changed", Object: name,
 				Before: redact(name, pv), After: redact(name, v)}))
@@ -94,9 +105,58 @@ func configEvents(prev, cur map[string]string, window func(model.Event) model.Ev
 		}
 	}
 	for name, pv := range prev {
-		if !seen[name] {
-			out = append(out, window(model.Event{Kind: "config.changed", Object: name, Before: redact(name, pv)}))
+		if seen[name] {
+			continue
 		}
+		if isEphemeralName(profile, name) {
+			recycled = true
+			continue
+		}
+		out = append(out, window(model.Event{Kind: "config.changed", Object: name, Before: redact(name, pv)}))
+	}
+	if recycled && !restarted {
+		out = append(out, window(model.Event{Kind: "provider.compute_recycled", Object: profileName(profile)}))
+	}
+	return out
+}
+
+func profileName(p *providers.Profile) string {
+	if p == nil || p.Name == "" {
+		return "compute"
+	}
+	return p.Name
+}
+
+// isEphemeralName reports provider-lifecycle GUCs. The profile list is the
+// source of truth; neon.compute_id / neon.wal_proposer_id are always ephemeral
+// even if detection failed and the generic profile is in use.
+func isEphemeralName(profile *providers.Profile, name string) bool {
+	if profile != nil && profile.IsEphemeralSetting(name) {
+		return true
+	}
+	switch strings.ToLower(name) {
+	case "neon.compute_id", "neon.wal_proposer_id":
+		return true
+	}
+	return false
+}
+
+// AbsorbComputeChurn drops lifecycle GUC noise that the compute_replaced finding
+// already synthesizes. Ephemeral config.changed events are always removed;
+// provider.compute_recycled is removed only while that finding is active.
+func AbsorbComputeChurn(evs []model.Event, computeReplaced bool) []model.Event {
+	if len(evs) == 0 {
+		return evs
+	}
+	out := make([]model.Event, 0, len(evs))
+	for _, e := range evs {
+		if e.Kind == "config.changed" && isEphemeralName(nil, e.Object) {
+			continue
+		}
+		if computeReplaced && e.Kind == "provider.compute_recycled" {
+			continue
+		}
+		out = append(out, e)
 	}
 	return out
 }

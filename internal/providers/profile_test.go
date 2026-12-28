@@ -17,6 +17,9 @@ func TestFor_loadsEmbedded(t *testing.T) {
 	if !p.IsMonitoringApp("compute_ctl") {
 		t.Error("compute_ctl should be a monitoring app")
 	}
+	if !p.IsEphemeralSetting("neon.compute_id") || !p.IsEphemeralSetting("neon.wal_proposer_id") {
+		t.Error("neon compute/proposer ids should be ephemeral")
+	}
 	ov, ok := p.Overrides["fsync_off"]
 	if !ok || ov.Verdict != VerdictExpected {
 		t.Errorf("fsync_off verdict: %+v", ov)

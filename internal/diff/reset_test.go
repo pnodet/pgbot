@@ -28,10 +28,13 @@ func TestStatsResetBetween(t *testing.T) {
 		}
 	})
 
-	t.Run("postmaster restart -> suppress", func(t *testing.T) {
+	t.Run("postmaster restart without stats_reset -> query deltas only", func(t *testing.T) {
 		cur := &model.Context{CollectedAt: now, Window: model.Window{StatsResetAt: at(older), PostmasterStartAt: at(newer)}}
-		if r := StatsResetBetween(prev, cur); !strings.Contains(r, "server restarted") {
-			t.Fatalf("expected restart reason, got %q", r)
+		if r := StatsResetBetween(prev, cur); r != "" {
+			t.Fatalf("table stats persisted — must not suppress all deltas, got %q", r)
+		}
+		if r := QueryDeltasUnreliable(prev, cur); !strings.Contains(r, "pg_stat_statements reset") {
+			t.Fatalf("expected query-delta reason, got %q", r)
 		}
 	})
 
@@ -64,5 +67,17 @@ func TestHMS(t *testing.T) {
 	}
 	if got := hms(25 * time.Hour); got != "1d 01:00:00" {
 		t.Errorf("hms = %q, want 1d 01:00:00", got)
+	}
+}
+
+func TestDropQueryDeltas(t *testing.T) {
+	d := &model.Deltas{Changes: []model.Delta{
+		{ID: "query.new", Subject: "q1"},
+		{ID: "table.seq_scans", Subject: "public.t"},
+		{ID: "query.mean_ms", Subject: "q2"},
+	}}
+	DropQueryDeltas(d)
+	if len(d.Changes) != 1 || d.Changes[0].ID != "table.seq_scans" {
+		t.Fatalf("kept %+v", d.Changes)
 	}
 }

@@ -2,33 +2,56 @@ package diff
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pgrundev/pgbot/internal/model"
 )
 
-// StatsResetBetween reports whether the cumulative statistics were reset (or the
-// server restarted) between the previous snapshot and the current one. When they
-// were, every cross-run delta is fiction — a counter dropping from 40M to 12k is
-// a wake, not a −99.97% change — so the caller must suppress the Deltas section
-// entirely. Returns a human reason, or "" when no reset happened.
+// StatsResetBetween reports whether pg_stat_database.stats_reset moved between
+// snapshots. When it did, every cumulative counter (tables, pgss, archiver) is
+// fiction and the caller must suppress the whole Deltas section. A postmaster
+// restart alone is not this: on Neon the pgstat file survives compute replace
+// and table counters stay comparable — see QueryDeltasUnreliable.
 func StatsResetBetween(prev, cur *model.Context) string {
-	// A moved-forward stats_reset is the strongest signal (covers pg_stat_reset()
-	// and the stats loss on a serverless wake). A NULL→value transition also
-	// counts: on a never-reset database stats_reset is NULL, so the first reset
-	// makes it appear — that IS the reset we must catch.
 	if resetMoved(prev.Window.StatsResetAt, cur.Window.StatsResetAt) {
 		return fmt.Sprintf("statistics reset %s ago (likely a compute restart or pg_stat_reset); no comparison available",
 			hms(ageSince(cur, cur.Window.StatsResetAt)))
 	}
-	// Else a moved-forward postmaster start means the server itself restarted.
-	// (postmaster_start is always readable, so require both sides present here.)
-	if prev.Window.PostmasterStartAt != nil && cur.Window.PostmasterStartAt != nil &&
-		cur.Window.PostmasterStartAt.After(*prev.Window.PostmasterStartAt) {
-		return fmt.Sprintf("server restarted %s ago; no comparison available",
-			hms(ageSince(cur, cur.Window.PostmasterStartAt)))
-	}
 	return ""
+}
+
+// QueryDeltasUnreliable reports a postmaster restart where stats_reset did not
+// move. Table / size / vacuum timestamps persist (Neon pgstat file); pg_stat_statements
+// typically does not. Caller should drop query.* deltas and keep the rest.
+func QueryDeltasUnreliable(prev, cur *model.Context) string {
+	if StatsResetBetween(prev, cur) != "" {
+		return ""
+	}
+	if prev.Window.PostmasterStartAt == nil || cur.Window.PostmasterStartAt == nil {
+		return ""
+	}
+	if !cur.Window.PostmasterStartAt.After(*prev.Window.PostmasterStartAt) {
+		return ""
+	}
+	return fmt.Sprintf("server restarted %s ago; pg_stat_statements reset, table stats persisted",
+		hms(ageSince(cur, cur.Window.PostmasterStartAt)))
+}
+
+// DropQueryDeltas removes query.* changes so a compute recycle does not report
+// every boot statement as query.new.
+func DropQueryDeltas(d *model.Deltas) {
+	if d == nil {
+		return
+	}
+	kept := d.Changes[:0]
+	for _, c := range d.Changes {
+		if strings.HasPrefix(c.ID, "query.") {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	d.Changes = kept
 }
 
 // resetMoved reports a stats-reset event: cur appeared where prev had none, or

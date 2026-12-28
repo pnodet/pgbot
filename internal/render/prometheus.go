@@ -64,7 +64,7 @@ func PrometheusAll(w io.Writer, contexts []*model.Context) error {
 
 		// Underlying gauges — the numbers behind the findings, so alerts can trigger
 		// on a trend before a finding crosses its threshold.
-		if h := c.Health; h != nil {
+		if h := c.Health; h != nil && h.Exactness != model.ExactnessColdStart {
 			cacheHit.gauge(db, h.CacheHitRatio)
 			rollback.gauge(db, h.RollbackRatio)
 			tps.gauge(db, h.TPS)

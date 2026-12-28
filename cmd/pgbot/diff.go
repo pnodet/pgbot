@@ -97,12 +97,20 @@ func resolveDiff(storePath, fpSpec string, since time.Duration) (*diffResult, er
 	}
 	// Both snapshots come from one resolved fingerprint, so a cross-database diff
 	// (the P0-1 collision) is structurally impossible here.
+	d := diff.Compute(current.Context, &diff.Baseline{CollectedAt: baseline.CollectedAt, Context: baseline.Context}, nil)
+	reason := diff.StatsResetBetween(baseline.Context, current.Context)
+	if reason != "" {
+		d = nil
+	} else if q := diff.QueryDeltasUnreliable(baseline.Context, current.Context); q != "" {
+		diff.DropQueryDeltas(d)
+		reason = q
+	}
 	return &diffResult{
 		Item:        item,
 		Baseline:    baseline,
 		Current:     current,
-		Deltas:      diff.Compute(current.Context, &diff.Baseline{CollectedAt: baseline.CollectedAt, Context: baseline.Context}, nil),
-		ResetReason: diff.StatsResetBetween(baseline.Context, current.Context),
+		Deltas:      d,
+		ResetReason: reason,
 		PgssEvicted: pgssEvictedBetween(baseline.Context, current.Context),
 		Requested:   since,
 		Actual:      current.CollectedAt.Sub(baseline.CollectedAt),

@@ -7,19 +7,22 @@
 -- public, so an unqualified name fails for a read-only role). query text is
 -- normalized ($1) for DML — but pgss stores UTILITY statements verbatim (with
 -- literals), so the collector runs it through conn.ScrubQueryText, not verbatim.
+--
+-- pgss is one row per (userid, dbid, queryid). Aggregate by queryid so the same
+-- statement from two roles isn't listed twice in the top.
 SELECT queryid,
-       left(query, 4000)   AS query,
-       calls,
-       %[1]s               AS total_ms,
-       %[1]s / nullif(calls, 0) AS mean_ms,
-       max_exec_time       AS max_ms,
-       rows,
-       shared_blks_hit,
-       shared_blks_read,
-       wal_bytes,
+       left((array_agg(query ORDER BY %[1]s DESC))[1], 4000) AS query,
+       sum(calls)::bigint              AS calls,
+       sum(%[1]s)                      AS total_ms,
+       sum(%[1]s) / nullif(sum(calls), 0) AS mean_ms,
+       max(max_exec_time)              AS max_ms,
+       sum(rows)::bigint               AS rows,
+       sum(shared_blks_hit)::bigint    AS shared_blks_hit,
+       sum(shared_blks_read)::bigint   AS shared_blks_read,
+       sum(wal_bytes)::bigint          AS wal_bytes,
        -- window sum runs before LIMIT, so this is total exec time across ALL
-       -- statements (not just the top 20) — the denominator for prop_exec_time.
-       sum(%[1]s) OVER ()  AS total_exec_all
+       -- grouped statements (not just the top 20) — the denominator for prop_exec_time.
+       sum(sum(%[1]s)) OVER ()         AS total_exec_all
 FROM %[2]s
 WHERE queryid IS NOT NULL AND calls > 0
   AND query NOT ILIKE '%%pg_stat_statements%%'
@@ -28,5 +31,6 @@ WHERE queryid IS NOT NULL AND calls > 0
   -- "the query eating your database" — the question this view answers. \M is an
   -- end-of-word boundary so SET matches but SELECT/SETseq-named tables do not.
   AND query !~* '^\s*(set|show|reset|begin|commit|rollback|discard|deallocate|start)\M'
-ORDER BY %[1]s DESC
+GROUP BY queryid
+ORDER BY sum(%[1]s) DESC
 LIMIT 20;

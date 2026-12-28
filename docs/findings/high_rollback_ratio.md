@@ -107,11 +107,13 @@ expires = "2027-01-01"
 
 ## On Neon
 
-A just-woken compute often shows a high rollback ratio from platform probes
-(`pgbot`, `compute_ctl`) over a tiny transaction count. pgbot now requires
-`max(100, 20 × window_seconds)` transactions **and** a non-monitoring client
-backend; otherwise it suppresses or emits at confidence ≤ 0.2. Cold-start
-windows drop the finding entirely. Pass `--warm` for a meaningful sample.
+A just-woken compute often shows a high rollback ratio from the boot sequence
+(`ALTER EXTENSION neon UPDATE`, internal migrations, health checks) over a
+few seconds of stats. pgbot treats a stats window younger than 60s as a cold
+start and drops this finding. It also requires `max(100, 20 × window_seconds)`
+transactions **and** a non-monitoring client connection; otherwise it suppresses
+or emits at confidence ≤ 0.2. Inspect auto-waits after a scale-to-zero wake;
+pass `--no-warm` only if you want the boot-sequence snapshot.
 
 ## Related
 

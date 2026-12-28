@@ -2171,7 +2171,7 @@ func ioTimingOff(c *model.Context, add func(model.Finding)) {
 		Title:       "track_io_timing is off — no per-query IO time",
 		Detail:      "With track_io_timing off, block read/write times are zero, so pgbot (and pg_stat_statements) can't separate IO-bound queries from CPU-bound ones. That weakens query analysis and the wait profile.",
 		Remediation: "Set track_io_timing = on (a reload, no restart). Overhead is negligible on modern hardware — verify with pg_test_timing if unsure.",
-		Impact:      impact(model.DimThroughput, 15, "no IO timing", "track_io_timing setting"),
+		Impact:      impact(model.DimObservability, 15, "no IO timing", "track_io_timing setting"),
 		Confidence:  1.0,
 	})
 }

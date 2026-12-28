@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,7 +15,7 @@ import (
 // WaitSample is one observation of one active backend at one instant. Nil
 // WaitEventType means the backend was on CPU (runnable), not waiting.
 type WaitSample struct {
-	PID           int32   `db:"pid"`
+	PID           int64   `db:"pid"`
 	State         string  `db:"state"`
 	WaitEventType *string `db:"wait_event_type"` // NULL ⇒ on CPU
 	WaitEvent     *string `db:"wait_event"`
@@ -23,15 +24,43 @@ type WaitSample struct {
 	AppName       string  `db:"app_name"`
 }
 
+// waitScanRow is the on-the-wire shape. query_id stays text: query_id::bigint
+// overflows (22003) when the unsigned 64-bit id exceeds 2^63-1, which some
+// forks (including Neon) produce.
+type waitScanRow struct {
+	PID           int64   `db:"pid"`
+	State         string  `db:"state"`
+	WaitEventType *string `db:"wait_event_type"`
+	WaitEvent     *string `db:"wait_event"`
+	QueryID       *string `db:"query_id"`
+	BackendType   string  `db:"backend_type"`
+	AppName       string  `db:"app_name"`
+}
+
+func (r waitScanRow) sample() WaitSample {
+	s := WaitSample{
+		PID: r.PID, State: r.State, WaitEventType: r.WaitEventType, WaitEvent: r.WaitEvent,
+		BackendType: r.BackendType, AppName: r.AppName,
+	}
+	if r.QueryID != nil {
+		if v, err := strconv.ParseInt(*r.QueryID, 10, 64); err == nil {
+			s.QueryID = &v
+		}
+	}
+	return s
+}
+
 // ashSQL selects the currently-active non-self backends. query_id is PG14+; on
 // older servers we select a NULL literal so the column reference never errors.
 func ashSQL(caps conn.Capabilities) string {
-	qid := "NULL::bigint"
+	qid := "NULL::text"
 	if caps.VersionNum >= 140000 {
-		qid = "query_id"
+		qid = "query_id::text"
 	}
-	return `SELECT pid, state, wait_event_type, wait_event, ` + qid + ` AS query_id,
-	               backend_type, coalesce(application_name, '') AS app_name
+	return `SELECT pid::bigint AS pid, state::text AS state,
+	               wait_event_type::text AS wait_event_type, wait_event::text AS wait_event,
+	               ` + qid + ` AS query_id,
+	               backend_type::text AS backend_type, coalesce(application_name, '')::text AS app_name
 	        FROM pg_stat_activity
 	        WHERE state = 'active' AND pid <> pg_backend_pid()`
 }
@@ -58,6 +87,10 @@ type ashResult struct {
 // instead of 0 (PR#1).
 const ashPollBudget = time.Second
 
+// ashFailFast is how many consecutive identical poll errors abort the window.
+// A broken SELECT (22003 on every tick) otherwise burns 45–50 round trips.
+const ashFailFast = 3
+
 // sampleWaits polls active backends at hz for the window. Each poll is one round
 // trip (a bare SELECT — every pgbot session is default_transaction_read_only=on
 // and pg_stat_activity is live, so an explicit transaction only adds two more
@@ -74,34 +107,42 @@ func sampleWaits(ctx context.Context, t *conn.Target, caps conn.Capabilities, hz
 	deadline := start.Add(window)
 
 	res := ashResult{}
+	consecutive := 0
+	var lastKey string
+	stop := false
 	poll := func() {
+		if stop {
+			return
+		}
 		// Each poll gets its own budget so a stalled read is abandoned, not queued.
 		pctx, cancel := context.WithTimeout(ctx, ashPollBudget)
 		defer cancel()
 		res.attempts++
 		rows, err := t.Pool.Query(pctx, sql)
 		if err != nil {
-			res.failures++
-			if res.firstErr == nil {
-				res.firstErr = err
-			}
+			failPoll(&res, err, &consecutive, &lastKey, &stop)
 			return
 		}
-		got, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[WaitSample])
+		got, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[waitScanRow])
 		if err != nil {
-			res.failures++
-			if res.firstErr == nil {
-				res.firstErr = err
-			}
+			failPoll(&res, err, &consecutive, &lastKey, &stop)
 			return
 		}
-		res.samples = append(res.samples, got...)
+		consecutive = 0
+		lastKey = ""
+		for _, r := range got {
+			res.samples = append(res.samples, r.sample())
+		}
 	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	poll() // first sample immediately
 	for {
+		if stop {
+			res.span = time.Since(start)
+			return res
+		}
 		select {
 		case <-ctx.Done():
 			res.span = time.Since(start)
@@ -113,6 +154,26 @@ func sampleWaits(ctx context.Context, t *conn.Target, caps conn.Capabilities, hz
 			}
 			poll()
 		}
+	}
+}
+
+func failPoll(res *ashResult, err error, consecutive *int, lastKey *string, stop *bool) {
+	res.failures++
+	if res.firstErr == nil {
+		res.firstErr = err
+	}
+	key := conn.SQLState(err)
+	if key == "" {
+		key = err.Error()
+	}
+	if key == *lastKey {
+		*consecutive++
+	} else {
+		*consecutive = 1
+		*lastKey = key
+	}
+	if *consecutive >= ashFailFast {
+		*stop = true
 	}
 }
 

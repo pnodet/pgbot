@@ -100,7 +100,7 @@ func Terminal(w io.Writer, c *model.Context, opts Options) error {
 		if c.ColdStartReason != "" {
 			fmt.Fprintln(&b, st.dim(c.ColdStartReason))
 		}
-		fmt.Fprintln(&b, st.dim("Sampled metrics suppressed — run with --warm or during application traffic for a meaningful sample."))
+		fmt.Fprintln(&b, st.dim("Sampled metrics (TPS, rollbacks, cache hit) are exactness=cold_start — ignore them."))
 		fmt.Fprintln(&b)
 	}
 
@@ -309,6 +309,9 @@ func section(b *strings.Builder, st styler, name string, sec model.Section) bool
 		fmt.Fprintf(b, "  %s\n\n", st.dim(sec.Reason))
 		return false
 	}
+	if sec.Exactness == model.ExactnessColdStart && sec.Reason != "" {
+		fmt.Fprintf(b, "  %s\n", st.dim(sec.Reason))
+	}
 	return true
 }
 
@@ -319,6 +322,9 @@ func renderHealth(b *strings.Builder, st styler, c *model.Context, opts Options)
 	h := c.Health
 	if !section(b, st, "health", h.Section) {
 		return
+	}
+	if h.Exactness == model.ExactnessColdStart {
+		fmt.Fprintf(b, "  %s\n", st.warn("invalid sample — boot sequence, not application load"))
 	}
 	fmt.Fprintf(b, "  TPS %s   cache hit %s   connections %d   rollbacks %s\n",
 		f2(h.TPS, humanNum), f2(h.CacheHitRatio, pct), h.Connections, f2(h.RollbackRatio, pct))
@@ -577,6 +583,8 @@ func eventLine(e model.Event) string {
 		change = fmt.Sprintf("config %s %s%s", subject, e.Before, e.After) // one side empty
 	case e.Kind == "server.restarted":
 		change = "server restarted"
+	case e.Kind == "provider.compute_recycled":
+		change = subject + " compute recycled"
 	case e.Kind == "stats.reset":
 		change = "statistics reset"
 	default:

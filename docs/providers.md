@@ -89,14 +89,13 @@ in tests.
 - **Pooler:** the pooled endpoint uses a **`-pooler` host suffix** (PgBouncer transaction mode). pgbot detects it and proceeds with a note.
 - **Idle/stats:** **scale-to-zero.** After the compute suspends, **pgstat
   persists** on the next wake (the in-memory counters are not discarded). The
-  first inspect after a wake is still a **cold start** (`uptime < 60s` or
-  postmaster started during the sample window): sampled findings are suppressed
-  and a banner tells you the snapshot largely measures pgbot waking the
-  database. Pass `--warm[=45s]` to hold the connection (compute stays
-  billed-awake) before opening the sample window. Stock Neon settings
-  (`fsync=off`, `full_page_writes=off`, `ignore_checksum_failure=on`) are
-  **expected** — they land in `provider_expected`, not as criticals. Tune GUCs
-  with `ALTER DATABASE … SET`, not `postgresql.conf` / `ALTER SYSTEM`.
+  first inspect after a wake is still a **cold start** unless pgbot waits:
+  connecting *is* the wake. Inspect auto-holds ~90s after a just-woken compute
+  (billed-awake); `--no-warm` skips that and marks sampled health
+  `exactness: cold_start`. `--warm[=45s]` sets an explicit hold. Stock Neon
+  settings (`fsync=off`, `full_page_writes=off`, `ignore_checksum_failure=on`)
+  are **expected** — they land in `provider_expected`, not as criticals. Tune
+  GUCs with `ALTER DATABASE … SET`, not `postgresql.conf` / `ALTER SYSTEM`.
   Neon-positive signals: LFC hit ratio (`lfc_hit_low`), cluster size vs
   `neon.max_cluster_size` (8 KiB pages), compute replacement cadence, and
   deprecated extensions.

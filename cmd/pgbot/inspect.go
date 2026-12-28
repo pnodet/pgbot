@@ -40,6 +40,7 @@ type inspectFlags struct {
 	full            bool
 	timeout         time.Duration
 	warm            time.Duration // --warm: hold connection before sampling
+	noWarm          bool          // --no-warm: do not auto-hold after a scale-to-zero wake
 	config          string        // explicit .pgbot.toml path ("" = discover)
 	ignore          []string      // one-off --ignore finding[:object] rules (B2-4)
 	failOn          string        // exit non-zero on findings at/above this severity (B5-1)
@@ -82,6 +83,7 @@ func newInspectCmd() *cobra.Command {
 	fl.DurationVar(&f.timeout, "timeout", 30*time.Second, "total wall-clock budget for the whole run (raise it for slow or remote databases)")
 	fl.DurationVar(&f.warm, "warm", 0, "hold the connection this long before sampling so the window excludes startup (default 45s if passed with no value); keeps a scale-to-zero compute billed-awake")
 	fl.Lookup("warm").NoOptDefVal = "45s"
+	fl.BoolVar(&f.noWarm, "no-warm", false, "do not hold the connection after a scale-to-zero wake; sampled metrics will be exactness=cold_start")
 	fl.StringVar(&f.config, "config", "", "path to .pgbot.toml (default: discover from cwd upward, then $XDG_CONFIG_HOME)")
 	fl.StringArrayVar(&f.ignore, "ignore", nil, "suppress a finding for this run: finding[:object] (repeatable)")
 	fl.StringVar(&f.failOn, "fail-on", "warn", "exit non-zero on findings at/above this severity: critical|warn|info|none")
@@ -112,9 +114,6 @@ func runInspect(cmd *cobra.Command, args []string, f inspectFlags) error {
 			return err
 		}
 	}
-	if f.warm > 0 && f.timeout < f.warm+30*time.Second {
-		f.timeout = f.warm + 30*time.Second
-	}
 	connString := firstNonEmpty(argAt(args, 0), os.Getenv("DATABASE_URL"), os.Getenv("PGBOT_DATABASE_URL"))
 	if connString == "" {
 		return fmt.Errorf("no connection string (pass one or set $DATABASE_URL)")
@@ -123,23 +122,20 @@ func runInspect(cmd *cobra.Command, args []string, f inspectFlags) error {
 		return runInspectAll(cmd.Context(), connString, f)
 	}
 
-	ctx, cancel := context.WithTimeout(cmd.Context(), f.timeout)
-	defer cancel()
-
-	target, err := conn.Connect(ctx, connString)
+	connectCtx, connectCancel := context.WithTimeout(cmd.Context(), f.timeout)
+	target, err := conn.Connect(connectCtx, connString)
+	connectCancel()
 	if err != nil {
 		return fmt.Errorf("connect: %s", conn.RedactConnString(err.Error()))
 	}
 	defer target.Close()
 
-	if f.warm > 0 {
-		fmt.Fprintf(os.Stderr, "pgbot: holding connection for %s (--warm); the compute stays billed-awake\n", f.warm)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(f.warm):
-		}
+	if err := holdAfterConnect(cmd.Context(), target, &f); err != nil {
+		return err
 	}
+
+	ctx, cancel := context.WithTimeout(cmd.Context(), f.timeout)
+	defer cancel()
 
 	// Transaction poolers: pgbot's rates stay correct behind one (each counter is
 	// read in its own transaction; pg_stat_* are cluster-wide), so we proceed by
@@ -235,7 +231,15 @@ func withStore(path string, c *model.Context) (map[string][]float64, string) {
 	now := c.CollectedAt
 	recent, _ := st.Recent(c.Fingerprint, 8)
 	if c.Neon != nil {
+		c.Neon.HistorySnapshots = 1
+		if c.ColdStart {
+			c.Neon.HistoryColdStarts = 1
+		}
 		for _, s := range recent {
+			c.Neon.HistorySnapshots++
+			if s.Context != nil && s.Context.ColdStart {
+				c.Neon.HistoryColdStarts++
+			}
 			if s.Context != nil && s.Context.Neon != nil && s.Context.Neon.ComputeID != "" {
 				c.Neon.PriorComputeIDs = append(c.Neon.PriorComputeIDs, s.Context.Neon.ComputeID)
 			}
@@ -251,7 +255,7 @@ func withStore(path string, c *model.Context) (map[string][]float64, string) {
 			}
 		}
 		if n >= 3 {
-			fmt.Fprintln(os.Stderr, "pgbot: last snapshots were cold starts — align the schedule with application traffic, or pass --warm")
+			fmt.Fprintln(os.Stderr, "pgbot: last snapshots were cold starts — align the schedule with application traffic, or omit --no-warm so inspect waits after a scale-to-zero wake")
 		}
 	}
 
@@ -278,6 +282,10 @@ func withStore(path string, c *model.Context) (map[string][]float64, string) {
 				yday = &diff.Baseline{CollectedAt: y.CollectedAt, Context: y.Context}
 			}
 			c.Deltas = diff.Compute(c, &diff.Baseline{CollectedAt: baseline.CollectedAt, Context: baseline.Context}, yday)
+			if q := diff.QueryDeltasUnreliable(last.Context, c); q != "" {
+				diff.DropQueryDeltas(c.Deltas)
+				c.DeltaSuppressedReason = q
+			}
 		}
 	}
 
